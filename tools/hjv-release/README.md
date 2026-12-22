@@ -75,14 +75,14 @@ HJV_POLICY_FLOOR=1:0
 ## 2. 릴리스마다
 
 1. (에이전트) `client/version.env`의 버전과 Android 번호(`HJV_ANDROID_VERSION_CODE`, `docs/ci.md` "앱 버전")를 올리고, `HJV_POLICY_FLOOR`를 **서버에 걸린 정책**의 위치로 바꿉니다: `curl -s https://<서버>/api/hjv/version -o /tmp/live.json` 뒤 `hjv-release floor --live /tmp/live.json`이 그 줄을 출력합니다. 보관소에 있는 파일만 받고, 이 빌드의 키 집합(과 버전)을 보관소에 기록합니다. push하고 빌드 저장소에서 빌드합니다.
-2. (에이전트) 산출물을 `build/release-<버전>/`에 받습니다(`gh run download <실행 번호> -R <빌드 저장소> -D build/release-<버전>`). 산출물 디렉터리마다 `release.json`이 있어야 합니다(아래 "출처 확인"). 소유자가 그 빌드를 확인한 뒤, 검토하고 올린 커밋에 태그 `client-<버전>`을 만듭니다.
+2. (에이전트) 산출물을 `build/release-<버전>/`에 받습니다(`gh run download <실행 번호> -R <빌드 저장소> -D build/release-<버전>`). Windows, APK, iOS의 산출물 디렉터리마다 `release.json`이 있어야 합니다(`-play`, `-windows-signatures`, hjv-relay의 것에는 없음. 아래 "출처 확인"). 소유자가 그 빌드를 확인한 뒤, 검토하고 올린 커밋에 태그 `client-<버전>`을 만듭니다.
 3. (에이전트) **패키지 정책**의 초안을 만듭니다: Windows와 APK(`android`). `--prev`는 보관소의 마지막 파일입니다(X11). **새 패키지가 든 초안은 빌드한 지 7일 안에 만듭니다.** `policy`가 그 실행의 산출물을 GitHub에서 직접 받아 패키지와 대조하는데, 산출물은 7일 뒤 지워집니다. 스토어(`android_play`, `ios`)는 스토어가 내준 뒤의 **스토어 정책**(7번)에서 올립니다. 스토어에 아직 없는 버전으로 `latest`를 올리면 스토어 설치본이 업데이트가 없는 스토어로 가고, `min`을 올리면 업데이트할 길 없이 막힙니다(자동 배포 설계 3-1).
 
    ```sh
    hjv-release policy --prev ~/hjviewer-policy-archive/policy-e1-s7.json \
        --release-dir build/release-1.9.1 \
        --auto-after windows=+2d --notes build/release-1.9.1/notes.txt \
-       --hold ios \
+       --hold ios --allow-input check_only \
        --out build/policy/draft-8.json
    ```
 
@@ -112,10 +112,10 @@ HJV_POLICY_FLOOR=1:0
    hjv-release verify --server rd.example.com \
        --prev ~/hjviewer-policy-archive/policy-e1-s7.json build/policy/version-policy-8.json
    hjv-release publish-dir --policy build/policy/version-policy-8.json \
-       --release-dir build/release-1.6.1 --out build/publish-1.6.1
+       --release-dir build/release-1.9.1 --out build/publish-1.9.1
    ```
 
-6. 사용자가 승인하면 `build/publish-1.6.1/`을 서버의 자기 홈으로 보내고, 허브-운영에게 런북 8-2의 네 값을 알려 줍니다: 버전, 위치(`policy-e<세대>-s<seq>.json`의 `e<세대>-s<seq>`), 정책 파일의 SHA-256(`sign`이 출력), `--relaxes`(보통 없음). `incoming/`은 root:root 0700이라 바로 보낼 수 없고, 허브-운영이 홈의 디렉터리를 `incoming/<버전>-<위치>`로 옮깁니다. 서버에서는 서명과 해시를 다시 확인한 뒤 **패키지를 먼저, 정책을 나중에** 넣습니다(`docs/server-runbook.md` 8-2). 서버 확인에 `--relaxes`는 루트 선언으로 일부러 완화할 때만 줍니다(`sign`이 목록을 출력).
+6. 사용자가 승인하면 `build/publish-1.9.1/`을 서버의 자기 홈으로 보내고, 허브-운영에게 런북 8-2의 네 값을 알려 줍니다: 버전, 위치(`policy-e<세대>-s<seq>.json`의 `e<세대>-s<seq>`), 정책 파일의 SHA-256(`sign`이 출력), `--relaxes`(보통 없음). `incoming/`은 root:root 0700이라 바로 보낼 수 없고, 허브-운영이 홈의 디렉터리를 `incoming/<버전>-<위치>`로 옮깁니다. 서버에서는 서명과 해시를 다시 확인한 뒤 **패키지를 먼저, 정책을 나중에** 넣습니다(`docs/server-runbook.md` 8-2). 서버 확인에 `--relaxes`는 루트 선언으로 일부러 완화할 때만 줍니다(`sign`이 목록을 출력).
 7. (에이전트) **스토어 정책**: 스토어가 그 버전을 내준 뒤 `android_play`와 `ios`를 올립니다. 근거는 운영자가 스토어에서 본 것입니다. Android는 Play Console의 프로덕션 트랙에 그 versionCode가 게시(completed)되어 있을 때입니다. 프로덕션은 소유자가 손으로 출시하고, 스토어 실행의 `status`는 테스트 트랙만 보입니다. iOS는 `store.yml ios status`가 그 버전을 `READY_FOR_DISTRIBUTION`으로 보일 때입니다(실행 요약 한 줄과 JSON 산출물). 도구는 스토어를 조회하지 않고, 운영자가 본 값을 옵션으로 받습니다. 새 패키지가 없으므로 7일 규칙과 상관없습니다. `policy`가 Android 산출물의 버전과 versionCode를 `build/release-<버전>/`에서 읽으므로, 그 디렉터리는 스토어 정책을 낼 때까지 지우지 않습니다.
 
    ```sh
