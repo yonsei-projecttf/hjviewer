@@ -33,8 +33,8 @@
 #                          release build (server/api); relay, hjv-relay's tests (relay/); release,
 #                          tools/hjv-release's format, lints, tests (its shared test vectors among
 #                          them) and release build
-#   scripts/ci.sh client   the Android packages' version code against the last release's
-#                          (scripts/android-version-code.py, the newest client-* tag's), its offline
+#   scripts/ci.sh client   the Android packages' version code against the releases'
+#                          (scripts/android-version-code.py, the client-* tags), its offline
 #                          tests, those of the Google Play upload script, of the advisory check
 #                          (scripts/advisories.py, OSV's answers canned) and of the build-key
 #                          check (scripts/test_*.py, the key files also against hjv-release), the store
@@ -1109,8 +1109,9 @@ for r in json.load(open(sys.argv[1]))["releases"]:
 # checkout, so client_stage runs them beside its checkout, cargo and Dart steps.
 client_offline() { # <hjv-release's release build, or nothing>
   local lint
-  # before a build, not after it: a raised HJV_VERSION needs a raised HJV_ANDROID_VERSION_CODE
-  step "client: the Android version code against the last release's (scripts/android-version-code.py), and its tests"
+  # before a build, not after it: a raised HJV_VERSION needs a raised HJV_ANDROID_VERSION_CODE, and a
+  # version that has its tag keeps its own
+  step "client: the Android version code against the releases' (scripts/android-version-code.py), and its tests"
   python3 -I -B "$ROOT/scripts/android-version-code.py" --since-release || fail "client: the Android version code"
   python3 -I -B -m unittest discover -s "$ROOT/scripts" -p 'test_android_version_code.py' ||
     fail "client: Android version code tests"
@@ -3047,7 +3048,7 @@ reuse_tools() { # <unit>
       echo "node $(node --version 2>&1 || echo none)"
       lint=$(command -v actionlint || ls "$HOME/.local/bin/actionlint" 2> /dev/null || true)
       if [ -n "$lint" ]; then echo "actionlint $("$lint" --version 2>&1 | head -n 1)"; else echo "actionlint none"; fi
-      # the last release's version code comes from its tag, which a release adds later
+      # the releases' version codes come from their tags, which a release adds later
       echo "android $(python3 -I -B "$ROOT/scripts/android-version-code.py" --since-release 2>&1 | paste -sd' ')"
       ;;
     deploy)

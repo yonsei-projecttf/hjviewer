@@ -135,18 +135,36 @@ class SinceReleaseTest(unittest.TestCase):
             self.assertIn("(263162031, or more", out)
             self.assertNotIn(repo.root, out)
         self.assertEqual(repo.since("1.9.6", 263162031)[0], 0)
-        # a version was built again after its bundle was uploaded, or Google Play has a higher number
+        # numbers may be left out: Google Play had a higher one
         self.assertEqual(repo.since("1.9.6", 263162035)[0], 0)
 
-    def test_the_released_version_itself_passes(self):
-        # main after a release, and a second build of the same version under its next number
+    def test_a_tagged_version_keeps_its_number(self):
         repo = Repo(self)
         repo.release("1.9.4")
+        # until its tag is there a version may still take another number, and its tag changes nothing
+        # in what the check says: scripts/ci.sh has that in the key of the passes it reuses
+        self.assertEqual(repo.since("1.9.5", 263162031)[0], 0)
+        before = repo.since("1.9.5", 263162030)
         repo.release("1.9.5", 263162030)
-        for number in (263162030, 263162031):
+        self.assertEqual(repo.since("1.9.5", 263162030), before)
+        self.assertEqual(before[0], 0, before[1])
+        self.assertNotIn("skipped", before[1])
+        # a build with a change gets 1.9.6 with 263162031: under 1.9.5 the number would be used twice
+        for number in (263162031, 263162029):
             code, out = repo.since("1.9.5", number)
-            self.assertEqual(code, 0, out)
-            self.assertNotIn("skipped", out)
+            self.assertEqual(code, 1, out)
+            self.assertRegex(out, rf"{number} is not 263162030, client-1\.9\.5's: .*raise HJV_VERSION and")
+        self.assertEqual(repo.since("1.9.6", 263162031)[0], 0)
+
+    def test_a_tag_of_the_clock_holds_no_number(self):
+        # main between 1.9.4 and 1.9.5: the version is 1.9.4's still, and the file has the next number
+        repo = Repo(self)
+        repo.release("1.9.3")
+        repo.release("1.9.4")
+        for number, status in ((263162029, 1), (263162030, 0)):
+            code, out = repo.since("1.9.4", number)
+            self.assertEqual(code, status, out)
+            self.assertIn("263162029, 1.9.4's", out)
 
     def test_the_release_is_the_newest_below_by_number(self):
         repo = Repo(self)

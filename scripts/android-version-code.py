@@ -21,8 +21,10 @@ also hands it to the later steps of the job ($GITHUB_ENV; it prints them when th
 
     python3 -I scripts/android-version-code.py --since-release    (scripts/ci.sh client)
 
-compares it with the last release's, before a build: the newest client-* tag below HJV_VERSION has
-that release's client/version.env. A clone without such a tag prints a "skipped: " line.
+compares it with the releases', before a build: the newest client-* tag below HJV_VERSION has the last
+release's client/version.env, and the number is above that one's. A clone without such a tag prints a
+"skipped: " line. Where HJV_VERSION has its own tag, the number is that release's: a build that differs
+from it gets a new version and a new number.
 
 Exit status: 0 fine, 1 refused. Standard library only.
 Offline tests: python3 -I -B -m unittest discover -s scripts -p 'test_android_version_code.py'
@@ -71,37 +73,45 @@ def git(*args):
     return done.stdout
 
 
-def last_release(text, where):
-    """(whose it is, versionCode) of the newest release below the HJV_VERSION of <text>, from its
-    tag; None without such a tag."""
+def releases(text, where):
+    """(its tag, the newest tag below it) of the HJV_VERSION of <text>, each None where there is none."""
     ours = re.findall(r"(?m)^HJV_VERSION=([0-9]+)\.([0-9]+)\.([0-9]+)$", text)
     if len(ours) != 1:
         raise Problem(f"{where} must have one HJV_VERSION=<x.y.z> line")
-    older = []
+    own, older = None, []
     for tag in git("tag", "--list", "client-*").split():
         m = re.fullmatch(r"client-([0-9]+)\.([0-9]+)\.([0-9]+)", tag)
-        if m and tuple(map(int, m.groups())) < tuple(map(int, ours[0])):
+        if m and m.groups() == ours[0]:
+            own = tag
+        elif m and tuple(map(int, m.groups())) < tuple(map(int, ours[0])):
             older.append((tuple(map(int, m.groups())), tag))
-    if not older:
-        return None
-    tag = max(older)[1]
+    return own, max(older)[1] if older else None
+
+
+def released(tag):
+    """The versionCode in a release's client/version.env; None up to 1.9.4, which had none there."""
     then = git("show", f"refs/tags/{tag}:client/version.env")
-    if NAME not in then:
-        return "1.9.4", CLOCK
-    return tag, number(then, f"{tag}:client/version.env")
+    return number(then, f"{tag}:client/version.env") if NAME in then else None
 
 
 def since_release(text, code, where):
-    found = last_release(text, where)
-    if found is None:
+    own, last = releases(text, where)
+    its = released(own) if own else None
+    if its is not None and code != its:
+        raise Problem(f"{NAME} {code} is not {its}, {own}'s: a version that has its tag keeps its number, and a "
+                      "build that differs from it gets a new version and a new number (raise HJV_VERSION and "
+                      f"{NAME} together; docs/ci.md, \"앱 버전\")")
+    if last is None:
         print(f"skipped: {NAME} against the last release's: this clone has no client-* tag below HJV_VERSION "
               "(git fetch --tags), so only 1.9.4's is compared", flush=True)
-    whose, least = found or ("1.9.4", CLOCK)
+    whose, least = last, released(last) if last else None
+    if least is None:
+        whose, least = "1.9.4", CLOCK
     if code <= least:
         raise Problem(f"{NAME} {code} is not above {least}, {whose}'s: raise it together with HJV_VERSION, to one "
                       f"more than the last number that was handed out ({least + 1}, or more when Google Play has "
                       "a higher one; docs/ci.md, \"앱 버전\")")
-    if found and code > least + JUMP:
+    if last and code > least + JUMP:
         raise Problem(f"{NAME} {code} is {code - least} above {least}, {whose}'s: a number that was handed out never "
                       f"goes down again, so more than {JUMP} at once is taken for a slip")
     print(f"{NAME} {code} is above {least}, {whose}'s", flush=True)
@@ -111,7 +121,7 @@ def main(argv):
     parser = argparse.ArgumentParser(description="Checks the versionCode of the Android packages.")
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--pin", action="store_true", help="hand it to the later steps of a job ($GITHUB_ENV)")
-    what.add_argument("--since-release", action="store_true", help="compare it with the last release's")
+    what.add_argument("--since-release", action="store_true", help="compare it with the releases' (client-* tags)")
     args = parser.parse_args(argv)
     where = "client/version.env"
     try:
