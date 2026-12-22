@@ -35,7 +35,8 @@ fn archive() -> Archive {
 const SERVER: &str = "rd.example.com";
 /// November 8, 13:00 in Korea.
 const NOW: &str = "2026-11-08T04:00:00Z";
-// the iOS build numbers (UTC time of the build) and the Android versionCodes (the same + 2000)
+// the iOS build numbers (UTC time of the build) and the Android versionCodes (the same + 2000, as
+// up to 1.9.4)
 const IOS_160: &str = "263100200";
 const APK_160: &str = "263102200";
 const IOS_161: &str = "263120249";
@@ -937,6 +938,28 @@ fn testflight_builds() {
         "{:?}",
         made.report
     );
+}
+
+#[test]
+fn a_higher_android_version_has_a_higher_version_code() {
+    let f = Fixture::new("make-version-code");
+    let (_, file2) = history(&f);
+    let release = |version: &str, code: &str| {
+        made(&req(
+            Some(&file2),
+            f.release(version, IOS_161, code),
+            "2026-11-09T04:00:00Z",
+        ))
+    };
+    // 1.6.0's own number, one below it, and what is no number
+    for code in [APK_160, "263102199", "1.6.1"] {
+        let err = release("1.6.1", code).unwrap_err();
+        assert!(
+            err.contains(&format!("1.6.1의 versionCode({code})가 지금 정책에 있는 1.6.0의 versionCode(263102200)보다 높지 않습니다")),
+            "{err}"
+        );
+    }
+    assert!(release("1.6.1", "263102201").is_ok());
 }
 
 #[test]

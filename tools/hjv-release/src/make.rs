@@ -8,8 +8,9 @@
 //! - the requirements of an entry: a raise keeps the level in force until its deadline
 //!   (`grace_min` = the minimum in force, derivations a-f); only a declaration asks less (X1);
 //! - a new Windows or Android `latest` needs its package and the provenance of its build; the
-//!   same version never comes with another hash, and a withdrawn package never comes back under
-//!   the same version (the package rule, `--withdraw-package`);
+//!   same version never comes with another hash, a withdrawn package never comes back under the
+//!   same version (the package rule, `--withdraw-package`), and a higher Android version has a
+//!   higher versionCode;
 //! - an iOS `latest` or a higher iOS `min` needs a TestFlight build the operator confirmed and
 //!   that is younger than 80 days; a Google Play `latest` or a higher `min` needs the versionCode
 //!   the operator saw released on Google Play's production track (store.rs);
@@ -596,6 +597,23 @@ impl<'a> Maker<'a> {
                     "{platform}: 버전 {}의 패키지 해시가 지금 정책과 다릅니다. \
                      같은 버전을 다른 빌드로 낼 수 없습니다(버전을 올려 다시 빌드하세요)",
                     b.latest
+                ));
+            }
+        }
+        // Android installs no lower versionCode over an app, and each version has one of its own
+        if let (Platform::Android, Some(b), Some(a)) = (platform, before, from_artifact) {
+            let code = |build: &str| build.parse::<u64>().ok();
+            let was = b.package.as_ref().and_then(|p| code(&p.build));
+            if a.info.version > b.latest
+                && was.is_some_and(|was| code(&a.info.build).is_none_or(|new| new <= was))
+            {
+                return Err(format!(
+                    "{platform}: {}의 versionCode({})가 지금 정책에 있는 {}의 versionCode({})보다 높지 않습니다\
+                     (client/version.env의 HJV_ANDROID_VERSION_CODE를 올려 다시 빌드하세요)",
+                    a.info.version,
+                    a.info.build,
+                    b.latest,
+                    was.unwrap_or(0)
                 ));
             }
         }

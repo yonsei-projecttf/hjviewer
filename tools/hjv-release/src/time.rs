@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Times of the policy: RFC 3339 UTC to the second (`2026-11-22T15:00:00Z`), Korean time for the
-//! deadlines people read, and the build number CI gives iOS and Android builds (`YYDDDHHMM`, UTC).
+//! deadlines people read, and the build number CI gives iOS builds (`YYDDDHHMM`, UTC).
 
 pub const HOUR: i64 = 3600;
 pub const DAY: i64 = 86_400;

@@ -74,7 +74,7 @@ HJV_POLICY_FLOOR=1:0
 
 ## 2. 릴리스마다
 
-1. (에이전트) `client/version.env`를 올리고, `HJV_POLICY_FLOOR`를 **서버에 걸린 정책**의 위치로 바꿉니다: `curl -s https://<서버>/api/hjv/version -o /tmp/live.json` 뒤 `hjv-release floor --live /tmp/live.json`이 그 줄을 출력합니다. 보관소에 있는 파일만 받고, 이 빌드의 키 집합(과 버전)을 보관소에 기록합니다. push하고 빌드 저장소에서 빌드합니다.
+1. (에이전트) `client/version.env`의 버전과 Android 번호(`HJV_ANDROID_VERSION_CODE`, `docs/ci.md` "앱 버전")를 올리고, `HJV_POLICY_FLOOR`를 **서버에 걸린 정책**의 위치로 바꿉니다: `curl -s https://<서버>/api/hjv/version -o /tmp/live.json` 뒤 `hjv-release floor --live /tmp/live.json`이 그 줄을 출력합니다. 보관소에 있는 파일만 받고, 이 빌드의 키 집합(과 버전)을 보관소에 기록합니다. push하고 빌드 저장소에서 빌드합니다.
 2. (에이전트) 산출물을 `build/release-<버전>/`에 받습니다(`gh run download <실행 번호> -R <빌드 저장소> -D build/release-<버전>`). 산출물 디렉터리마다 `release.json`이 있어야 합니다(아래 "출처 확인"). 검토하고 올린 커밋에 태그 `client-<버전>`을 만듭니다.
 3. (에이전트) **패키지 정책**의 초안을 만듭니다: Windows와 APK(`android`). `--prev`는 보관소의 마지막 파일입니다(X11). **새 패키지가 든 초안은 빌드한 지 7일 안에 만듭니다.** `policy`가 그 실행의 산출물을 GitHub에서 직접 받아 패키지와 대조하는데, 산출물은 7일 뒤 지워집니다. 스토어(`android_play`, `ios`)는 스토어가 내준 뒤의 **스토어 정책**(7번)에서 올립니다. 스토어에 아직 없는 버전으로 `latest`를 올리면 스토어 설치본이 업데이트가 없는 스토어로 가고, `min`을 올리면 업데이트할 길 없이 막힙니다(자동 배포 설계 3-1).
 
@@ -221,7 +221,7 @@ hjv-release policy --prev none --server rd.example.com --release-dir build/relea
 | X4 | `--prev`를 가진 앱이나 키 파일의 하한으로 새로 설치한 앱이 받지 않는 봉투, 자기 선언의 기준보다 덜 막는 정책 | 앱의 거절 코드와 이유 |
 | X5 | 16 KiB가 넘는 봉투 | 알림 글을 줄임 |
 | X6 | `floor --live`, `keys --production --policy`: 서버의 선언이 폐기한 서명 키를 키 파일이 박고 있음 | 그 키를 뺀 키 파일 |
-| X7 | 패키지와 출처, 같은 버전의 다른 해시, `min > latest`, iOS·Play 확인, `os_min` 규칙, 문구의 URL과 제어 문자, 발행보다 이른 무인 설치, 이 PC 시계보다 300초 넘게 미래이거나 이전 정책보다 이른 발행 시각. 패키지 없는 windows·android 항목은 거둬들일 때(`--withdraw-package`)와 같은 latest로 패키지 없이 이어 갈 때만. 거둬들인 패키지를 같은 버전에 다시 붙이기 | 더 높은 버전 |
+| X7 | 패키지와 출처, 같은 버전의 다른 해시, 버전은 올랐는데 이전 정책의 패키지보다 높지 않은 Android versionCode, `min > latest`, iOS·Play 확인, `os_min` 규칙, 문구의 URL과 제어 문자, 발행보다 이른 무인 설치, 이 PC 시계보다 300초 넘게 미래이거나 이전 정책보다 이른 발행 시각. 패키지 없는 windows·android 항목은 거둬들일 때(`--withdraw-package`)와 같은 latest로 패키지 없이 이어 갈 때만. 거둬들인 패키지를 같은 버전에 다시 붙이기 | 더 높은 버전 |
 | X8 | (도구만) 이전 정책의 가장 낮은 `min`보다 낮은 새 항목: hbbs의 `MIN`이 내려감 | `--relax --live` |
 | X9 | 쓸 수 있는 서명 키가 있는데 `--root-signs-policy` | 그 서명 키로 서명 |
 | X10 | `--live` 없는 새 선언, `--prev`와 다른 `--live`, 보관소에 없는 `--prev`(다른 곳에서 서명됨: 도둑맞은 키이거나 옮기지 않은 의식 파일) | 서버의 파일을 받음. 보관소에 없으면 3장 5-8 2번 |
@@ -251,7 +251,7 @@ hjv-release policy --prev none --server rd.example.com --release-dir build/relea
 
 새 Windows·Android 패키지마다 `policy`가 확인합니다. 하나라도 틀리면 초안을 만들지 않습니다.
 
-1. `release.json`의 실행이 빌드 저장소 `build.yml`의, 손으로 시작한, 성공한 실행인지(`gh api repos/<빌드 저장소>/actions/runs/<실행 번호>`). 업로드 같은 잡 하나가 실패해 실행이 성공하지 않았으면 빌드 저장소에서 그 실행을 'Re-run failed jobs'로 다시 돌리고, 성공으로 끝나면 같은 실행 번호로 진행합니다. 그래도 안 되면 같은 태그 커밋으로 새로 실행합니다. 이때 실패한 실행이 TestFlight나 Google Play에 빌드를 하나도 올리지 않았으면 버전을 그대로 두고, 하나라도 올라갔으면 `client/version.env`의 버전을 올려 새로 빌드합니다(`docs/ci.md` "릴리스 기록").
+1. `release.json`의 실행이 빌드 저장소 `build.yml`의, 손으로 시작한, 성공한 실행인지(`gh api repos/<빌드 저장소>/actions/runs/<실행 번호>`). 업로드 같은 잡 하나가 실패해 실행이 성공하지 않았으면 빌드 저장소에서 그 실행을 'Re-run failed jobs'로 다시 돌리고, 성공으로 끝나면 같은 실행 번호로 진행합니다. 그래도 안 되면 같은 태그 커밋으로 새로 실행합니다. 이때 실패한 실행이 TestFlight나 Google Play에 빌드를 하나도 올리지 않았으면 버전을 그대로 두고, 하나라도 올라갔으면 `client/version.env`의 버전과 Android 번호를 올려 새로 빌드합니다(`docs/ci.md` "릴리스 기록").
 2. 그 실행이 부른 워크플로가 공개 저장소의 `client-build.yml` 하나이고, `release.json`의 소스 커밋(40자리)과 같은 커밋인지.
 3. 그 실행 커밋의 `build.yml`이 문서(`docs/ci.md`)의 모양 그대로인지: job 하나, `uses:`와 `source_ref`가 같은 커밋으로 고정, 자기 단계 없음, 모르는 입력 없음. 도구가 아는 입력은 `platforms`, `testflight`, `testflight_run`, `play`, `play_release`, `source_ref`입니다(`src/provenance.rs`의 `KNOWN_INPUTS`). `testflight_run`(1.9.2부터)은 앞 빌드 실행의 IPA를 TestFlight에 올리는 실행을 만듭니다. 그 실행은 아무것도 빌드하지 않으므로 정책에 넣을 패키지가 없습니다. `check_only`는 아직 모르므로 `--allow-input check_only`를 줍니다.
 4. 그 커밋이 이 저장소의 태그 `client-<버전>`과 같은지.

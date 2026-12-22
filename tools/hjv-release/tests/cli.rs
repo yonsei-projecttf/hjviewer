@@ -219,7 +219,9 @@ impl World {
     /// gives from then on, whatever happens to the release directory afterwards.
     fn release(&self, version: &str) -> String {
         let dir = self.dir.join(format!("release-{version}"));
-        let android_code: u64 = self.ios_build.parse::<u64>().unwrap() + 2000;
+        // a higher version has a higher versionCode: here by the version's last part
+        let patch: u64 = version.rsplit('.').next().unwrap().parse().unwrap();
+        let android_code = self.ios_build.parse::<u64>().unwrap() + 2000 + patch;
         for (platform, file, build) in [
             ("windows", "HJViewer.exe".to_owned(), format!("{version}.7")),
             (
