@@ -10,8 +10,9 @@ upstream trees are not in it at all, so a release runs this by hand (docs/ci.md 
 no stage of scripts/ci.sh: it needs the network, and its answer changes with time.
 
 Our own lock files, server/api, relay and tools/*/Cargo.lock, must be clean: every advisory there
-is a failure (FAIL), except RustSec's informational kinds "unmaintained" and "notice", which are
-listed (INFO). The lock files of the upstream trees that scripts/fetch-upstream.sh checked out
+is a failure (FAIL), except RustSec's informational kinds "unmaintained" and "notice", and those that
+NOT_AFFECTED below names with the reason why they do not reach our programs: these are listed (INFO).
+The lock files of the upstream trees that scripts/fetch-upstream.sh checked out
 (<upstream>/rustdesk-server/Cargo.lock, <upstream>/rustdesk/Cargo.lock and
 <upstream>/rustdesk/flutter/pubspec.lock; a tree not fetched is skipped and said so) are compared
 with the recorded list scripts/advisories-known.txt (lock file, package, version, advisory ID): an
@@ -63,6 +64,12 @@ PUB_HOSTS = ("https://pub.dev", "https://pub.dartlang.org")
 # RustSec's kinds of advisory that report no vulnerability
 INFORMATIONAL = ("unmaintained", "notice")
 OWN = ("server/api/Cargo.lock", "relay/Cargo.lock", "tools/*/Cargo.lock")
+# Advisories that no compatible version fixes and that do not reach what we build: (package, version,
+# advisory ID) and why. For exactly this version, so that the next one is looked at again.
+NOT_AFFECTED = {
+    ("curve25519-dalek", "4.1.3", "RUSTSEC-2026-0620"):
+        "only a nightly rustc compiles 4.1.3's AVX-512 backend (its build.rs), and we build with stable ones",
+}
 UPSTREAM = ("rustdesk-server/Cargo.lock", "rustdesk/Cargo.lock", "rustdesk/flutter/pubspec.lock")
 KNOWN = os.path.join(ROOT, "scripts", "advisories-known.txt")
 
@@ -446,9 +453,10 @@ def check(root, upstream, known_path, update, osv, out=None):
         for pkg, version in pkgs:
             for adv in group(eco, pkg, version, ids.get((eco, pkg, version), []), recs):
                 if not is_upstream:
-                    tag = "INFO" if adv["kind"] in INFORMATIONAL else "FAIL"
+                    why = [w for k, w in NOT_AFFECTED.items() if k[:2] == (pkg, version) and k[2] in adv["ids"]]
+                    tag = "INFO" if why or adv["kind"] in INFORMATIONAL else "FAIL"
                     fails += tag == "FAIL"
-                    print(line(tag, name, pkg, version, adv), file=out)
+                    print(line(tag, name, pkg, version, adv) + (f" (not affected: {why[0]})" if why else ""), file=out)
                     continue
                 # recorded under any of its IDs
                 matched = {k for k in known if k[:3] == (name, pkg, version) and k[3] in adv["ids"]}

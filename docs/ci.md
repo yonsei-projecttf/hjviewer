@@ -206,8 +206,8 @@ GitHub의 의존성 그래프는 이 저장소의 매니페스트를 보지 못�
   ```
   읽는 lock 파일은 우리 것(`server/api/Cargo.lock`, `relay/Cargo.lock`, `tools/*/Cargo.lock`)과 upstream 것(`server/patches`를 적용한 `upstream/rustdesk-server/Cargo.lock`, `upstream/rustdesk/Cargo.lock`, `upstream/rustdesk/flutter/pubspec.lock`)입니다. 받지 않은 upstream 트리는 `skipped … not fetched` 한 줄로 알리고 건너뜁니다. 그 줄이 있으면 확인이 덜 된 것이니 받은 뒤 다시 돌립니다. upstream 트리는 `scripts/upstream.env`의 커밋이어야 하므로, 그 파일이 바뀐 뒤에는 새로 받습니다.
 - **출력 읽기**: 패키지와 권고마다 한 줄, `<표지> <lock 파일> <패키지> <버전> <권고 ID> (<다른 ID>) [종류]; fixed in <고친 버전들>: <요약>`입니다. 한 권고에 RUSTSEC, GHSA, CVE가 함께 있으면 한 줄이고 RUSTSEC ID로 부릅니다.
-  - `FAIL`: 우리 lock 파일의 권고입니다. 릴리스 전에 고칩니다(`cargo update -p <crate> --precise <고친 버전>`처럼 그 패키지만, 그 lock 파일을 읽는 단계의 시험). RustSec의 `unsound`도 `FAIL`입니다.
-  - `INFO`: RustSec의 정보성 권고(`unmaintained`, `notice`)입니다. 우리 것은 매번 나열만 하고 실패가 아닙니다. upstream 것은 알려진 목록에 없을 때만 나옵니다.
+  - `FAIL`: 우리 lock 파일의 권고입니다. 릴리스 전에 고칩니다(`cargo update -p <crate> --precise <고친 버전>`처럼 그 패키지만, 그 lock 파일을 읽는 단계의 시험). RustSec의 `unsound`도 `FAIL`입니다. 호환되는 고친 버전이 없고 우리가 빌드한 것에 닿지 않는 권고만, 스크립트의 `NOT_AFFECTED`에 패키지, 버전, 권고 ID와 그 까닭을 적습니다. 적어 둔 버전에만 듣고, 다른 버전에 같은 권고가 있으면 다시 `FAIL`입니다. 지금은 curve25519-dalek 4.1.3의 RUSTSEC-2026-0620 하나입니다(AVX-512 백엔드는 nightly rustc로 빌드할 때만 들어가는데 우리는 stable로 빌드하고, 고친 버전은 API가 다른 5.1.0뿐).
+  - `INFO`: RustSec의 정보성 권고(`unmaintained`, `notice`)와 `NOT_AFFECTED`에 적은 것(줄 끝에 `(not affected: <까닭>)`)입니다. 우리 것은 매번 나열만 하고 실패가 아닙니다. upstream 것은 알려진 목록에 없을 때만 나옵니다.
   - `NEW`: upstream lock 파일의 권고 가운데 알려진 목록(`scripts/advisories-known.txt`)에 없는 것입니다. 나눠 주는 바이너리(hbbs·hbbr, 앱)에 들어가는지, 고칠지를 정합니다. 고치면 `server/patches`나 `client/patches`로 lock을 올리고, 남기기로 하면 `--update-known`으로 목록에 넣고 그 결정을 커밋 메시지에 적습니다.
   - `GONE`: 목록에 있는데 더는 나오지 않는 것입니다(upstream이 고쳤거나 패치로 올림). `--update-known`이 지웁니다.
   - 끝 줄: `result: <n> advisories in our lock files, <m> new in the upstream ones (exit <s>)`.

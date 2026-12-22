@@ -320,6 +320,27 @@ class Check(NoNetwork):
         # each record once, though two lock files could name it
         self.assertEqual(len(osv.asked), len(set(osv.asked)))
 
+    def test_one_that_does_not_reach_our_programs_is_listed_with_the_reason(self):
+        self.recs["RUSTSEC-2026-0999"] = record("RUSTSEC-2026-0999", "rustls", fixed=["0.24.0"])
+        self.db = {("crates.io", "rustls", "0.23.45"): ["RUSTSEC-2026-0346"]}
+        # named by any of its IDs
+        with mock.patch.object(adv, "NOT_AFFECTED", {("rustls", "0.23.45", "GHSA-c8m5-c952-6cm4"): "no TLS server"}):
+            status, out, _, _ = self.run_check()
+            self.assertEqual(status, adv.OK, out)
+            info = self.lines(out, "INFO")
+            self.assertEqual(len(info), 1, out)
+            self.assertTrue(info[0].startswith("INFO server/api/Cargo.lock rustls 0.23.45 RUSTSEC-2026-0346"), info)
+            self.assertTrue(info[0].endswith(" (not affected: no TLS server)"), info)
+            # another advisory of the same version still fails
+            self.db[("crates.io", "rustls", "0.23.45")].append("RUSTSEC-2026-0999")
+            status, out, _, _ = self.run_check()
+            self.assertEqual(status, adv.FINDINGS)
+            self.assertEqual([ln.split()[4] for ln in self.lines(out, "FAIL")], ["RUSTSEC-2026-0999;"])
+        # and so does the same advisory at another version
+        with mock.patch.object(adv, "NOT_AFFECTED", {("rustls", "0.23.44", "RUSTSEC-2026-0346"): "no TLS server"}):
+            status, out, _, _ = self.run_check()
+            self.assertEqual(len(self.lines(out, "FAIL")), 2, out)
+
     def test_upstream_advisories_not_recorded_are_new(self):
         del self.db[("crates.io", "rustls", "0.23.45")], self.db[("crates.io", "tokio", "1.53.2")]
         status, out, _, _ = self.run_check()
