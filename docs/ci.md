@@ -735,7 +735,7 @@ gh secret set IOS_TEAM_ID -R yonsei-projecttf/hjviewer-private --body ABCDE12345
 
 ### Windows 코드 서명 (Azure Artifact Signing)
 
-비공개 빌드 저장소의 Windows 빌드는 확인 빌드(`check_only`)가 아니면 Microsoft의 **Azure Artifact Signing**(옛 이름 Trusted Signing)으로 서명합니다. 소유자의 조직 신원 확인이 2026-11에 승인되었고, 서명한 첫 출시는 1.9.3 다음의 새 버전입니다. 1.9.3까지의 exe는 서명이 없습니다. 확인 빌드는 서명하지 않고 Azure를 부르지 않습니다.
+비공개 빌드 저장소의 Windows 빌드는 확인 빌드(`check_only`)가 아니면 Microsoft의 **Azure Artifact Signing**(옛 이름 Trusted Signing)으로 서명합니다. 소유자의 조직 신원 확인이 2026-11에 승인되었고, 서명한 첫 출시는 1.9.4입니다(2026-11-12의 출시 실행 43127570635. 아래 "서명하는 것"대로 앱 폴더의 파일과 설치 파일에 타임스탬프가 붙은 서명이 있음). 1.9.3까지의 exe는 서명이 없습니다. 확인 빌드는 서명하지 않고 Azure를 부르지 않습니다.
 
 **세 잡으로 나눈 까닭과 흐름** (소유자 결정, 2026-11-11)
 
@@ -783,7 +783,7 @@ gh secret set IOS_TEAM_ID -R yonsei-projecttf/hjviewer-private --body ABCDE12345
    - 대상: `api://AzureADTokenExchange`(기본값)
 
    빌드 저장소는 2026-07-15 뒤에 만들어져 GitHub가 바뀌지 않는 주체 형식(소유자와 저장소의 숫자 ID가 든 것)을 씁니다. 지금 형식은 `gh api repos/yonsei-projecttf/hjviewer-private/actions/oidc/customization/sub`의 `sub_claim_prefix`로 봅니다. 재사용 워크플로라도 주체는 부르는 쪽(빌드 저장소)의 것이므로, 빌드 저장소의 `main`에서 시작한 실행만 맞습니다. 다른 브랜치나 environment를 쓰면 그 주체로 자격 증명을 하나 더 만듭니다.
-4. 인증서 프로필(여럿이면 계정)의 **액세스 제어(IAM)** → 역할 할당 추가에서 **Artifact Signing Certificate Profile Signer** 역할을 고르고, 구성원에 관리 ID → 위의 관리 ID를 넣습니다.
+4. **인증서 프로필**의 **액세스 제어(IAM)** → 역할 할당 추가에서 **Artifact Signing Certificate Profile Signer** 역할을 고르고, 구성원에 관리 ID → 위의 관리 ID를 넣습니다. 역할은 인증서 프로필의 범위에 있어야 합니다. 계정의 범위에만 준 역할로는 모자랐습니다: 1.9.4의 첫 서명 빌드에서 서명 서비스가 처음 세 번의 시도에 403으로 답했고, 같은 역할을 인증서 프로필의 범위에도 준 뒤에야 서명되었습니다.
 5. 빌드 저장소에 아래 시크릿 7개를 넣습니다(`gh secret set <이름> -R yonsei-projecttf/hjviewer-private`, 값은 프롬프트에).
 6. 빌드 저장소의 `build.yml`에서 `client` 잡의 `permissions`에 `id-token: write`를 더합니다(위 "비공개 빌드 저장소". `<커밋>`을 이 기능이 든 커밋으로 바꾸는 것과 같은 커밋에서).
 
@@ -822,7 +822,7 @@ gh secret set IOS_TEAM_ID -R yonsei-projecttf/hjviewer-private --body ABCDE12345
 - `EXISTING_SIGNATURE_<상태>__<갈래>`: 앱 폴더의 업체 파일에 Windows가 받지 않는 서명이 있습니다. 그 파일을 확인하고 핀 파일에 넣거나 받는 곳을 고칩니다. 서명을 덮어쓰지 않습니다.
 - `CATALOG_ONLY_SIGNATURE`, `CATALOG_FILE_NOT_PINNED`: 앱 폴더에 러너의 카탈로그로만 유효한 파일이나 핀에 없는 카탈로그가 있습니다. 서명이 박힌 판을 받거나, 확인한 뒤 핀 파일에 넣습니다.
 - `PUBLIC_SIGNER_CHAIN_INVALID__<플래그>`: 세 번 시도해도 체인을 만들지 못했습니다. 폐기 확인(`REVOCATIONSTATUSUNKNOWN`, `OFFLINEREVOCATION`)이면 다시 실행하고, `NOTVALIDFORUSAGE`나 `UNTRUSTEDROOT`면 인증서 프로필을 봅니다.
-- 서명 단계의 403 등: 역할 할당, 페더레이션 자격 증명의 주체, 엔드포인트의 지역, 계정 상태를 봅니다(Microsoft의 Artifact Signing FAQ 오류 표). 타임스탬프 서버에 닿지 못한 실패는 다시 실행합니다.
+- 서명 단계의 403 등: 역할 할당(역할이 인증서 프로필의 범위에 있는지. 계정의 범위만으로는 403이었음: 위 "처음 한 번 할 일"의 4번), 페더레이션 자격 증명의 주체, 엔드포인트의 지역, 계정 상태를 봅니다(Microsoft의 Artifact Signing FAQ 오류 표). 타임스탬프 서버에 닿지 못한 실패는 다시 실행합니다.
 - `MIXED_SIGNERS`: 다시 실행합니다(위).
 - `UNEXPECTED_PUBLISHER`: `AZURE_SIGNING_PUBLISHER`가 인증서의 CN과 다릅니다(공백, 대소문자까지).
 
@@ -1133,4 +1133,4 @@ Windows 출시 빌드의 서명은 GitHub 밖의 Azure 요금입니다. Artifact
 - **Xcode 26.6 고정**: 러너 이미지에서 26.6이 빠지면 "Select Xcode" 단계가 실패합니다. 그때 `XCODE_VERSION`을 이미지에 있는 26.x로 바꿉니다. Apple은 2027년 4월부터 iOS 27 SDK를 요구할 예정입니다. 그 전에 Flutter를 3.38 이상으로 올리고 AppDelegate를 UIScene으로 옮겨야 합니다.
 - **Flutter 플러그인**: 패치 0006이 개인정보 매니페스트 때문에 sqflite, file_picker, package_info_plus, device_info_plus를 올렸습니다. 2026-10-10에 세 플랫폼 모두 빌드되는 것까지 확인했습니다(실행 38042826319의 Windows·Android, 38044728062의 iOS). 실제 기기에서의 동작은 아직 확인하지 않았습니다.
 - **외부 파일**: Windows 빌드는 빌드 중에 rustdesk 쪽 GitHub 릴리스에서 파일을 받습니다. 커스텀 Flutter 엔진(`main` 릴리스)과 가상 디스플레이 드라이버입니다. 이 파일이 바뀌거나 사라지면 결과가 달라질 수 있습니다. 드라이버의 두 파일은 출시 빌드의 서명 단계가 SHA-256으로 고정해 보므로, 바뀌면 그 빌드가 멈춥니다(위 "Windows 코드 서명").
-- **Windows 코드 서명** (위 "Windows 코드 서명"): 한 번도 돌지 않았습니다. 개발 PC에는 PowerShell과 Windows가 없어 `scripts/windows-signing.ps1`과 그 시험은 Windows 러너에서 처음 돕니다. 세 잡으로 나눈 Windows도 아직 돌지 않았습니다. 첫 Windows 확인 빌드에서 "Test Windows signing checks"가 통과하는지, 앱 폴더 아티팩트의 크기와 올리기·받기 시간, 목록 대조(숨김 파일 포함), 서명 잡의 rustup 설치와 패커 빌드(작업공간의 git 의존성 받기, Rust 캐시 없는 컴파일, `winres`가 리소스 컴파일러를 찾는지)와 그 시간, 두 러너를 얻는 데 걸린 시간, 확인 빌드의 exe가 전과 같은 크기인지, 시험 잡의 세 시험을 봅니다. 첫 출시 빌드에서는 다음을 봅니다: Checks 잡의 서명 설정 확인, `azure/login`의 OIDC 로그인(구독이 보이는지), 두 회차의 서명과 Verify(서명한 파일 수, 고정 파일 둘, 한 인증서), 보고서 아티팩트, 단계가 더하는 시간과 서명 횟수, 설치 시험과 업데이트 시험이 서명한 exe로 통과하는지. 그 뒤 소유자의 PC에서 exe의 속성 → 디지털 서명(게시자, 타임스탬프), SmartScreen 창의 게시자, Smart App Control을 켠 PC에서의 실행을 봅니다.
+- **Windows 코드 서명** (위 "Windows 코드 서명"): 1.9.4의 출시 실행 43127570635(2026-11-12)가 처음으로 서명했습니다. 그 실행에서 아래의 것을 하나하나 본 결과는 이 문서에 아직 옮기지 않았습니다. 개발 PC에는 PowerShell과 Windows가 없어 `scripts/windows-signing.ps1`과 그 시험은 Windows 러너에서만 돕니다. 첫 Windows 확인 빌드에서 "Test Windows signing checks"가 통과하는지, 앱 폴더 아티팩트의 크기와 올리기·받기 시간, 목록 대조(숨김 파일 포함), 서명 잡의 rustup 설치와 패커 빌드(작업공간의 git 의존성 받기, Rust 캐시 없는 컴파일, `winres`가 리소스 컴파일러를 찾는지)와 그 시간, 두 러너를 얻는 데 걸린 시간, 확인 빌드의 exe가 전과 같은 크기인지, 시험 잡의 세 시험을 봅니다. 첫 출시 빌드에서는 다음을 봅니다: Checks 잡의 서명 설정 확인, `azure/login`의 OIDC 로그인(구독이 보이는지), 두 회차의 서명과 Verify(서명한 파일 수, 고정 파일 둘, 한 인증서), 보고서 아티팩트, 단계가 더하는 시간과 서명 횟수, 설치 시험과 업데이트 시험이 서명한 exe로 통과하는지. 그 뒤 소유자의 PC에서 exe의 속성 → 디지털 서명(게시자, 타임스탬프), SmartScreen 창의 게시자, Smart App Control을 켠 PC에서의 실행을 봅니다.
