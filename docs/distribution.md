@@ -975,7 +975,7 @@ TestFlight 빌드는 올린 지 90일이 지나면 실행되지 않습니다. 1.
 
 정책 만들기, 서명, 서버에 넣기의 명령은 [tools/hjv-release/README.md](../tools/hjv-release/README.md)와 [server-runbook.md](server-runbook.md)에 있습니다. 순서만 적습니다.
 
-1. `client/version.env`의 `HJV_VERSION`과 `HJV_ANDROID_VERSION_CODE`(Android 번호)를 함께 올립니다([ci.md](ci.md)의 "앱 버전"). 버전마다 빌드는 하나이고, 새 빌드에는 늘 더 높은 버전과 번호를 줍니다. `client/update-keys.env`의 `HJV_POLICY_FLOOR`를 서버에 지금 있는 정책의 위치로 바꿉니다(`hjv-release floor --live <서버에서 받은 정책 파일>`). push하고, 비공개 빌드 저장소에서 Windows·Android·iOS를 한 실행으로 함께 빌드합니다(`gh workflow run build.yml -R yonsei-projecttf/hjviewer-private`, `platforms`의 기본값 `all`). 이 빌드 실행은 아무것도 나눠 주지 않습니다. 나눠 주는 일(정책, TestFlight 내부 배포, 스토어 실행)만 소유자의 Windows 확인을 기다립니다(2026-10-27 사용자 결정).
+1. `client/version.env`의 `HJV_VERSION`과 `HJV_ANDROID_VERSION_CODE`(Android 번호)를 함께 올립니다. 버전마다 나눠 주는 빌드는 하나이고, 고친 빌드에는 더 높은 버전과 번호를 줍니다. 둘을 그대로 두는 것은 아무 데도 올리지 않은 빌드를 다시 할 때뿐입니다([ci.md](ci.md)의 "앱 버전"). `client/update-keys.env`의 `HJV_POLICY_FLOOR`를 서버에 지금 있는 정책의 위치로 바꿉니다(`hjv-release floor --live <서버에서 받은 정책 파일>`). push하고, 비공개 빌드 저장소에서 Windows·Android·iOS를 한 실행으로 함께 빌드합니다(`gh workflow run build.yml -R yonsei-projecttf/hjviewer-private`, `platforms`의 기본값 `all`). 이 빌드 실행은 아무것도 나눠 주지 않습니다. 나눠 주는 일(정책, TestFlight 내부 배포, 스토어 실행)만 소유자의 Windows 확인을 기다립니다(2026-10-27 사용자 결정).
    - 소유자가 그 실행의 Windows 설치본을 Windows에서 확인합니다(Windows 게이트. 그 실행의 Windows 설치 시험 단계도 성공이어야 함). 같은 실행의 APK도 이때 확인할 수 있습니다.
    - 게이트를 통과하면 그 실행의 IPA를 TestFlight에 올립니다: `gh workflow run build.yml -R yonsei-projecttf/hjviewer-private -f platforms=ios -f testflight=true -f testflight_run=<빌드 실행 ID>`. 이 실행은 빌드하지 않고, 빌드 실행이 성공했는지(Dart 테스트 포함), 같은 커밋인지, IPA가 남아 있는지(7일) 본 뒤 올립니다([ci.md](ci.md)의 "실행").
    - 게이트를 통과하지 못하면 아무것도 나눠 주지 않습니다. 고친 빌드는 더 높은 버전과 번호로 다시 세 플랫폼을 빌드합니다.
