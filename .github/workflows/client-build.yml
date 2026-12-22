@@ -555,7 +555,9 @@ jobs:
       # session window saved in full screen; all six with the bridge.
       # 1.9.5's hjviewer_monitor_test.dart the phone's monitor button: where a tap goes, its number and its name.
       # 1.9.5's hjviewer_picture_test.dart the remote picture's own size: the list of monitors follows
-      # the frame, and when the PC is asked for the rest.
+      # the frame, and when the PC is asked for the rest; with the bridge,
+      # hjviewer_switch_display_test.dart the list left alone when the PC says nothing new (a write
+      # builds the desktop's session page anew).
       # 1.9.5's hjviewer_first_thread_test.dart the first connection's thread handle, the retry a login
       # stops and a window that joins while the first one closes; hjviewer_dual_test.dart the pairing
       # of the PC's monitors with this computer's screens, the button and what is kept per PC;
@@ -585,6 +587,7 @@ jobs:
             test/file_manager_bottom_sheet_test.dart test/file_model_test.dart \
             test/waiting_for_image_dialog_test.dart test/reconnect_timer_test.dart \
             test/hjviewer_monitor_test.dart test/hjviewer_picture_test.dart \
+            test/hjviewer_switch_display_test.dart \
             test/peer_window_frame_test.dart test/hjviewer_first_thread_test.dart \
             test/hjviewer_dual_test.dart test/hjviewer_dual_drag_test.dart \
             test/soft_keyboard_ios_replay_test.dart test/soft_keyboard_mirror_test.dart; do

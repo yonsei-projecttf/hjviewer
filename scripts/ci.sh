@@ -186,10 +186,11 @@ E2E_LEAST_STRICT=$((E2E_LEAST_STRICT + 10))
 # by the filter of build_e2e_client's cargo test --lib <filter>; hjv as the staff-only gate's E2E
 # counted it (260, 2026-10-17, the series with src/hjviewer_access); 345 with 1.9.1's series
 # (2026-10-26: 1.9.0's run counted 344, client patch 0160 adds one); 355 with 1.9.5's idle exit
-# (2026-12-22: 7 in hjviewer_idle, 2 in hjviewer_account::api, 1 in hjviewer_account::pc); 363 as
-# 1.9.5's series counts it (2026-12-23: 1.9.4's run counted 347, then the idle exit's 10 and 6 for
-# the remote picture's own size, 5 in hjviewer_picture and 1 in server::hjv_picture)
-declare -A UNIT_LEAST=([hjv]=363 [hjviewer_wol]=6)
+# (2026-12-22: 7 in hjviewer_idle, 2 in hjviewer_account::api, 1 in hjviewer_account::pc); 364 as
+# 1.9.5's series counts it (2026-12-23: 1.9.4's run counted 347, then the idle exit's 10 and 7 for
+# the remote picture's own size, 5 in hjviewer_picture, 1 in server::hjv_picture and 1 in
+# server::connection::hjv_refresh_list)
+declare -A UNIT_LEAST=([hjv]=364 [hjviewer_wol]=6)
 # and the update code's tests in the e2e stage's build without the update keys (2026-10-14; 159 as
 # 1.9.0's run and 1.9.1's series count them, 2026-10-26)
 UNIT_LEAST[hjviewer_update-nokeys]=159
