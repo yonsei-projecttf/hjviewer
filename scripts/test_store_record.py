@@ -198,6 +198,21 @@ class StoreRecordTest(unittest.TestCase):
         self.assertTrue(fake.record.startswith(sr.HEADER))
         self.assertEqual(fake.record.count("\n"), 2)
 
+    def test_a_release_by_hand_in_production_counts_as_an_upload(self):
+        fake = FakeGitHub(RECORD)
+        code, out = self.run_script(["add", "--repo", REPO, "--store", "play", "--version", "1.9.5", "--build",
+                                     "263162030", "--action", "upload", "--track", "production", "--source", B,
+                                     "--note", "by hand in Play Console"], fake)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(fake.record.splitlines()[-1],
+                         rf"^play 1\.9\.5 263162030 upload production {B} \d{{4}}-\d\d-\d\d by hand in Play Console$")
+        # the version is taken for the store run and for a build, whatever the track
+        with self.assertRaisesRegex(sr.RecordError, "recorded with build 263162030"):
+            sr.check(fake.record, "play", "1.9.5", "263162031", "upload")
+        with self.assertRaisesRegex(sr.RecordError, "has play 1.9.5 build 263162030"):
+            sr.check_build(fake.record, "play", "1.9.5")
+        sr.check_build(fake.record, "play", "1.9.6")
+
     def test_add_reads_again_after_a_conflict(self):
         fake = FakeGitHub(RECORD, conflicts=2)
         code, out = self.run_script(["add", "--repo", REPO, "--store", "play", "--version", "1.9.2", "--build",
@@ -478,12 +493,14 @@ WRITTEN = (sr.HEADER
            + f"appstore 1.9.1 263120249 submit - {C} 2026-10-28 store #13\n"
            + f"appstore 1.9.1 263120249 release - {C} 2026-11-02 store #15\n")
 BY_HAND = f"play 1.9.0 262932441 upload alpha {'3' * 40} 2026-10-21 by hand\n"
+PRODUCTION = f"play 1.9.5 263162030 upload production {'2' * 40} 2026-12-23 by hand in Play Console\n"
 LINE_GRAMMAR = [
-    # read by both, as before: the record job's lines, one written by hand, CRLF lines, tabs and
-    # runs of spaces, comments and blank lines, no newline at the end, builds of 1 and 18 digits,
-    # a Unicode space after the fourth field, no lines
+    # read by both, as before: the record job's lines, two written by hand (Alpha, and a release in
+    # production), CRLF lines, tabs and runs of spaces, comments and blank lines, no newline at the
+    # end, builds of 1 and 18 digits, a Unicode space after the fourth field, no lines
     (WRITTEN, "1.9.1"),
     (BY_HAND, None),
+    (PRODUCTION, None),
     ("# note\r\n\r\nappstore 1.9.1 263120249 release - x 2026-11-02 store #15\r\n", "1.9.1"),
     ("\tappstore  1.9.1\t263120249 \t release\n", "1.9.1"),
     ("  # a note\n\t# another\n \t \n\n", None),

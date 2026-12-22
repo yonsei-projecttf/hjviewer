@@ -7,6 +7,9 @@
     play 1.9.1 263122249 upload alpha <40-digit commit> 2026-10-28 store #12 build-run 4242
     appstore 1.9.1 263120249 submit - <40-digit commit> 2026-10-28 store #13
     appstore 1.9.1 263120249 release - <40-digit commit> 2026-11-02 store #15
+    play 1.9.5 263162030 upload production <40-digit commit> 2026-12-23 by hand in Play Console
+
+(the last one is written for a release made by hand in the Play Console: add --track production)
 
 tools/hjv-release (src/store.rs) reads the same lines by the same rule: lines end at \n only (the \r
 of a CRLF line is taken off), fields are separated by spaces and tabs, a line with any other
