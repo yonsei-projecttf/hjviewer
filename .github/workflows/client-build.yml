@@ -561,7 +561,9 @@ jobs:
       # 1.9.5's hjviewer_first_thread_test.dart the first connection's thread handle, the retry a login
       # stops and a window that joins while the first one closes; hjviewer_dual_test.dart the pairing
       # of the PC's monitors with this computer's screens, the button and what is kept per PC;
-      # hjviewer_dual_drag_test.dart a drag from one session window into another.
+      # hjviewer_dual_drag_test.dart a drag from one session window into another; with the bridge,
+      # hjviewer_second_window_test.dart the second window's way back to its monitor when the
+      # connection starts anew.
       # 1.9.5's soft_keyboard_ios_replay_test.dart and soft_keyboard_mirror_test.dart what the iPhone's
       # and Android's keyboards did to the hidden text field, played back (test/fixtures).
       - name: Run the tests
@@ -587,7 +589,7 @@ jobs:
             test/file_manager_bottom_sheet_test.dart test/file_model_test.dart \
             test/waiting_for_image_dialog_test.dart test/reconnect_timer_test.dart \
             test/hjviewer_monitor_test.dart test/hjviewer_picture_test.dart \
-            test/hjviewer_switch_display_test.dart \
+            test/hjviewer_switch_display_test.dart test/hjviewer_second_window_test.dart \
             test/peer_window_frame_test.dart test/hjviewer_first_thread_test.dart \
             test/hjviewer_dual_test.dart test/hjviewer_dual_drag_test.dart \
             test/soft_keyboard_ios_replay_test.dart test/soft_keyboard_mirror_test.dart; do
