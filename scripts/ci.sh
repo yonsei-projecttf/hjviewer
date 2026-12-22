@@ -990,7 +990,13 @@ CLIENT_DART_TESTS+=" test/hjviewer_picture_test.dart"
 # client-build.yml's Dart tests job
 CLIENT_DART_TESTS+=" test/hjviewer_first_thread_test.dart test/hjviewer_dual_test.dart"
 CLIENT_DART_TESTS+=" test/hjviewer_dual_drag_test.dart"
-# [[KEYBOARD]]
+# 1.9.5: what the phones' keyboards did to the hidden text field, recorded and played back on the
+# rules that turn it into keys for the PC: the iPhone's (client patches 0244, 0253) and
+# Android's (0245). The key bar outside the canvas (0243), the caret rule (0244) and the
+# keyboard log (0247) are in hjviewer_phone_test.dart, soft_keyboard_input_test.dart and
+# soft_keyboard_log_test.dart, listed above
+CLIENT_DART_TESTS+=" test/soft_keyboard_ios_replay_test.dart"
+CLIENT_DART_TESTS+=" test/soft_keyboard_mirror_test.dart"
 # Pure Dart tests that a work package not in client/patches yet adds: run when the patched tree
 # has them, else skipped with a note. Once the patch is in, move them to CLIENT_DART_TESTS, so that
 # a dropped patch fails (the account screens' tests, design v3 7-5, moved with client patch 0033).

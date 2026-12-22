@@ -560,7 +560,8 @@ jobs:
       # stops and a window that joins while the first one closes; hjviewer_dual_test.dart the pairing
       # of the PC's monitors with this computer's screens, the button and what is kept per PC;
       # hjviewer_dual_drag_test.dart a drag from one session window into another.
-      # [[KEYBOARD]]
+      # 1.9.5's soft_keyboard_ios_replay_test.dart and soft_keyboard_mirror_test.dart what the iPhone's
+      # and Android's keyboards did to the hidden text field, played back (test/fixtures).
       - name: Run the tests
         run: |
           for t in test/soft_keyboard_input_test.dart test/soft_keyboard_log_test.dart \
@@ -585,7 +586,8 @@ jobs:
             test/waiting_for_image_dialog_test.dart test/reconnect_timer_test.dart \
             test/hjviewer_monitor_test.dart test/hjviewer_picture_test.dart \
             test/peer_window_frame_test.dart test/hjviewer_first_thread_test.dart \
-            test/hjviewer_dual_test.dart test/hjviewer_dual_drag_test.dart; do
+            test/hjviewer_dual_test.dart test/hjviewer_dual_drag_test.dart \
+            test/soft_keyboard_ios_replay_test.dart test/soft_keyboard_mirror_test.dart; do
             if [ ! -f "$t" ]; then echo "::error::$t is not in the patched tree"; exit 1; fi
           done
           flutter pub get
