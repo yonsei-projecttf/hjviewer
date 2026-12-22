@@ -958,6 +958,11 @@ fn a_higher_android_version_has_a_higher_version_code() {
             err.contains(&format!("1.6.1의 versionCode({code})가 지금 정책에 있는 1.6.0의 versionCode(263102200)보다 높지 않습니다")),
             "{err}"
         );
+        // 1.6.1 has its tag by now, so its number alone cannot be raised
+        assert!(
+            err.contains("HJV_VERSION과 HJV_ANDROID_VERSION_CODE를 함께 올려 다시 빌드하세요"),
+            "{err}"
+        );
     }
     assert!(release("1.6.1", "263102201").is_ok());
 }

@@ -407,7 +407,7 @@ Android 번호의 확인이 멈추면:
 | `a number that was handed out never goes down again` | 앞 버전의 번호보다 100 넘게 큽니다. 잘못 넣은 번호로 보고 멈춥니다. |
 | `skipped: HJV_ANDROID_VERSION_CODE against the last release's` | 이 복제본에 앞 버전의 태그가 없습니다. `git fetch --tags` 뒤에 다시 돌립니다. |
 | `… carries build number A, not B` ("Write release.json and SHA256SUMS") | 만든 APK의 versionCode가 `client/version.env`의 번호가 아닙니다. "Build rustdesk" 단계가 `APK_BUILD_NUMBER`로 빌드했는지, Flutter가 arm64 APK에 더하는 수가 아직 2000인지 봅니다(바뀌었으면 `scripts/android-version-code.py`의 `ARM64`). |
-| `hjv-release policy`: `android: …의 versionCode(…)가 지금 정책에 있는 …의 versionCode(…)보다 높지 않습니다` | 번호를 올리지 않은 빌드입니다. 번호를 올려 다시 빌드합니다. |
+| `hjv-release policy`: `android: …의 versionCode(…)가 지금 정책에 있는 …의 versionCode(…)보다 높지 않습니다` | 번호를 올리지 않은 빌드입니다. 버전과 번호를 함께 올려 다시 빌드합니다. |
 
 ## 서버 값 (필수)
 

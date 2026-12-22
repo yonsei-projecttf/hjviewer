@@ -609,7 +609,7 @@ impl<'a> Maker<'a> {
             {
                 return Err(format!(
                     "{platform}: {}의 versionCode({})가 지금 정책에 있는 {}의 versionCode({})보다 높지 않습니다\
-                     (client/version.env의 HJV_ANDROID_VERSION_CODE를 올려 다시 빌드하세요)",
+                     (client/version.env의 HJV_VERSION과 HJV_ANDROID_VERSION_CODE를 함께 올려 다시 빌드하세요)",
                     a.info.version,
                     a.info.build,
                     b.latest,
