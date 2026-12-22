@@ -979,7 +979,14 @@ CLIENT_DART_TESTS+=" test/hjviewer_video_refresh_test.dart"
 # 0215, 0216) is in hjviewer_phone_test.dart, listed above
 CLIENT_DART_TESTS+=" test/hjviewer_monitor_test.dart"
 # [[PICTURE]]
-# [[DUAL]]
+# 1.9.5: both monitors of a PC on two screens of this computer (client patches 0227-0232), three
+# test files: a session with several windows (the first connection's thread handle, the retry that
+# still waited, a window that joins while the first one closes), the pairing with the button and
+# what is kept per PC, a drag from one session window into another. The window size saved in full
+# screen (0226, upstream's peer_window_frame_test.dart) needs the generated bridge and runs in
+# client-build.yml's Dart tests job
+CLIENT_DART_TESTS+=" test/hjviewer_first_thread_test.dart test/hjviewer_dual_test.dart"
+CLIENT_DART_TESTS+=" test/hjviewer_dual_drag_test.dart"
 # [[KEYBOARD]]
 # Pure Dart tests that a work package not in client/patches yet adds: run when the patched tree
 # has them, else skipped with a note. Once the patch is in, move them to CLIENT_DART_TESTS, so that
