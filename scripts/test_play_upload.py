@@ -230,6 +230,8 @@ class PlayUploadTest(unittest.TestCase):
         code, text = self.run_script(fake)
         self.assertEqual(code, 1)
         self.assertIn("versionCode is taken", text)
+        # building the same source again gives the same number (client/version.env)
+        self.assertIn("raise HJV_ANDROID_VERSION_CODE", text)
         self.assertEqual(fake.names()[-1], "DELETE edit-1")
 
     def test_bundle_older_than_the_track_serves_is_refused_before_the_upload(self):
@@ -242,7 +244,7 @@ class PlayUploadTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Play already serves versionCode 262851300 on internal", text)
         self.assertIn("(262851234) is older", text)
-        self.assertIn("Start a new build", text)
+        self.assertIn("raise HJV_ANDROID_VERSION_CODE", text)
         self.assertEqual(fake.names(), ["POST edits", "GET tracks", "GET bundles", "DELETE edit-1"])
 
     def test_older_bundle_is_refused_after_the_upload_when_no_version_code_was_given(self):
@@ -353,6 +355,7 @@ class PlayUploadTest(unittest.TestCase):
                         "This app bundle is fully shadowed by one or more app bundles of the release."):
             advice = self.advice(403, message, "PERMISSION_DENIED forbidden")
             self.assertIn("already serves a newer versionCode", advice, message)
+            self.assertIn("raise HJV_ANDROID_VERSION_CODE", advice, message)
             self.assertNotIn("PLAY_SA_EMAIL", advice, message)
 
     def test_permission_advice_only_for_answers_about_the_account(self):

@@ -442,7 +442,7 @@ class StoreTextTest(unittest.TestCase):
                 texts.append(f.read())
         self.assertTrue(any(f"printf '{fmt}'" in t for t in texts),
                         "no workflow writes the Play notes' source lines as PLAY_SOURCE_LINES has them")
-        self.assertEqual(len(cst.PLAY_WORST["code"]), 10)  # versionCode YYDDDHHMM + 2000 (docs/ci.md)
+        self.assertEqual(len(cst.PLAY_WORST["code"]), 10)  # Google Play's largest versionCode, 2100000000
         self.assertEqual(len(cst.PLAY_WORST["sha"]), 40)
 
     def test_filled_notes_print_counts_only(self):

@@ -292,6 +292,11 @@ DECLARATION_WORDS = ("foreground service", "declar", "let us know", "privacy pol
 NO_ACCESS_WORDS = ("does not have permission", "caller does not have", "insufficient permission")
 
 
+# A build of the same source has the same versionCode again (client/version.env), and by the
+# release record's rule a new build for the store has a higher version
+NEXT_NUMBER = "raise HJV_ANDROID_VERSION_CODE together with HJV_VERSION in client/version.env and build that"
+
+
 def hint(error: PlayError, args) -> str:
     """One actionable sentence for the errors setting up Play produces most."""
     text = f"{error.message} {error.words}".lower()
@@ -307,11 +312,10 @@ def hint(error: PlayError, args) -> str:
         return (f"Play has no app {args.package} that this account can see: create it in Play Console and "
                 "upload the first bundle there by hand (the API cannot create apps), then retry.")
     if "already been used" in text or "versionconflict" in text:
-        return ("This versionCode is taken in Play (uploaded before): build again so the bundle gets a new "
-                "build number.")
+        return f"This versionCode is taken in Play (another bundle was uploaded with it before): {NEXT_NUMBER}."
     if "existing users to upgrade" in text or "shadowed" in text or "higher version code" in text:
         return ("Play already serves a newer versionCode than this bundle's, so it would reach no tester: "
-                "start a new build (its versionCode will be higher). Nothing was committed.")
+                f"{NEXT_NUMBER}. Nothing was committed.")
     if "draft app" in text:
         return ("The Play app is still a draft: upload with release status 'draft' and roll it out in Play "
                 "Console, or finish the app's first rollout there.")
@@ -362,7 +366,7 @@ def refuse_older(version_code: int, live: int, track: str) -> None:
         raise PlayError(0, f"Play already serves versionCode {live} on {track}; this run's bundle "
                            f"({version_code}) is older", "",
                         "A bundle of an older run cannot replace a newer release: nothing was released. "
-                        "Start a new build (its versionCode will be higher).")
+                        f"To release again, {NEXT_NUMBER}.")
 
 
 def release_body(track: str, version_code: int, args, notes: str) -> dict:
