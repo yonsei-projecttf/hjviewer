@@ -1937,7 +1937,7 @@ curl -s --max-time 5 --resolve "$D:443:127.0.0.1" "https://$D/api/hjv/access"; e
   ```
 - `NB=now`(비상)는 그때까지 나간 출입증을 모두 거절하고, 들어와 있던 PC를 10초 안에 끊습니다. 로그인한 앱은 다음 연결에서 새 출입증을 받고, 묶인 PC는 다음 동기화(보통 2분) 뒤 다시 들어오고, 이용 비밀번호로 들어온 쪽은 비밀번호를 다시 넣습니다(계약 6-4). 한 번 쓴 `NOT_BEFORE`는 그대로 두어도 됩니다(그 뒤에 만든 출입증은 받음).
 - `off`(또는 `count`)에서 `enforce`로 바꾸면, `off`인 동안 들어온 등록에는 hbbs가 기억한 출입증이 없어서 그 PC들이 10초 안에 한 번 끊깁니다(계약 6절). 1.8.0 PC는 곧 출입증을 실어 다시 등록하고, 묶인 PC는 늦어도 다음 동기화 뒤 다시 들어옵니다. 그동안 그 PC는 새 연결을 받지 못하고, 진행 중인 원격 세션도 끊길 수 있습니다. 그래서 켜는 것은 조용한 시간에 합니다. 2026-10-19의 기록: 켠 직후 묶인 PC가 등록을 두 번 거절당한 뒤 1분 안에 출입증을 받아 다시 들어왔습니다(9-6의 7단계).
-- `enforce`(또는 닫힘)에서 `count`나 `off`로 바꾸면, 거절되었던 PC는 다음 등록 시도에 다시 들어옵니다. 거절된 PC는 30초마다 다시 시도하므로 다시 보이기까지 40초쯤 걸릴 수 있습니다(E2E A14). 새 출입증을 받은 PC(묶인 PC의 다음 동기화, 이용 비밀번호)는 바로 다시 등록합니다.
+- `enforce`(또는 닫힘)에서 `count`나 `off`로 바꾸면, 거절되었던 PC는 다음 등록 시도에 다시 들어옵니다. 거절된 PC는 30초마다 다시 시도하므로 다시 보이기까지 40초쯤 걸릴 수 있습니다(E2E A14). 새 출입증을 받은 PC(묶인 PC의 다음 동기화, 이용 비밀번호)는 바로 다시 등록합니다. 1.9.5 이상의 설치한 Windows PC 가운데 5분 종료로 끝나 있는 것(묶이지 않은 PC)은 스스로 돌아오지 않고, 누군가 HJViewer를 열거나 PC를 켜거나 절전에서 깨울 때 다시 등록합니다. 묶인 PC는 끝나지 않으므로 전과 같습니다.
 - **거절 수**(`enforce`): `sudo journalctl -q -u hjviewer-hbbs --since yesterday -o cat | grep -cE '^\[[^]]+\] INFO \[src/hjv_access\.rs:[0-9]+\] access refused [a-z]+ [^ ]+ for '`와 `… | grep -cE '^\[[^]]+\] INFO \[src/hjv_access\.rs:[0-9]+\] access closed reg '`(개수만. 그 줄에는 주소와 ID가 있음). 10초에 30줄을 넘으면 WARN `access refused or closed N more in the last 10 seconds`로 묶이니 그 N도 더합니다: `… | grep -oE '^\[[^]]+\] WARN \[src/hjv_access\.rs:[0-9]+\] access refused or closed [0-9]+ more ' | awk '{s += $(NF-1)} END {print s + 0}'`.
 
 ### 9-4. 이용 비밀번호 (`/etc/hjviewer/guest.conf`)
