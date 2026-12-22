@@ -1,3 +1,4 @@
 Esc, Tab, PgUp, PgDn and the arrow keys are now on the top rows of the remote screen's key bar; tap "..." for the other keys. With two or more monitors, one tap on the monitor button shows the next monitor. Picture quality and the other options are now under Display settings in the ⋮ menu. An interrupted drag no longer leaves the PC's mouse button held down.
 [[KEYBOARD]]
-[[PICTURE]]
+The remote picture no longer comes out as stripes or as layers over each other right after connecting (seen now and then with PCs that have two monitors or whose monitors wake up as you connect). If a picture ever looks wrong, Refresh in the session menu now does everything that switching to another monitor and back did.
+The last change on the PC's screen (a letter you have just typed, for example) no longer stays hidden until something else changes. When the connection drops while you look at the second monitor, the picture now comes back once it is connected again.
