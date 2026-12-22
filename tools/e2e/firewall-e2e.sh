@@ -1090,7 +1090,8 @@ cut_by_pc() {
   [ "$BG_RC" = 7 ] || fail "$1: the stream ended with exit $BG_RC, not 7 (closed with a reason): $(grep '^hjv-e2e:' <<<"$BG_OUT" | tail -n 1)"
   grep -qxF -- "hjv-e2e: closed: $2" <<<"$BG_OUT" || fail "$1: not the close reason '$2': $(grep '^hjv-e2e: closed' <<<"$BG_OUT")"
   until_ok 5 "$1: the PC's log line of the end ($3)" pc_log_has "(remote) of .* from $4 ended: $3"
-  pc_log_has 'Connection closed: hjv: account key no longer trusted' || fail "$1: no 'Connection closed: hjv: account key no longer trusted' in the PC's log"
+  until_ok 5 "$1: the PC's line 'Connection closed: hjv: account key no longer trusted'" \
+    pc_log_has 'Connection closed: hjv: account key no longer trusted'
 }
 sessions_ended() { pc_log_count 'hjv: same-account session #'; } # the PC's lines of sessions it cut
 

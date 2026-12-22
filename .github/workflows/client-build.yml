@@ -542,6 +542,14 @@ jobs:
       # hjv_caption_test.dart the Windows 11 maximise button's box and its off option (U44);
       # hjviewer_text_scale_test.dart the phone's text size up to 130 % (UX-K3); 1.9.1's
       # hjviewer_settings_split_test.dart the desktop settings' everyday tabs and Advanced settings.
+      # 1.9.5 (small fixes): hold_drag_cancel_test.dart the left button after a cancelled drag,
+      # file_manager_bottom_sheet_test.dart the file bar above the system's buttons, file_model_test.dart
+      # the drives under every sort, waiting_for_image_dialog_test.dart and reconnect_timer_test.dart the
+      # waiting box and the retry after a reconnect by hand; all five with the bridge.
+      # 1.9.5's hjviewer_monitor_test.dart the phone's monitor button: where a tap goes, its number and its name.
+      # [[PICTURE]]
+      # [[DUAL]]
+      # [[KEYBOARD]]
       - name: Run the tests
         run: |
           for t in test/soft_keyboard_input_test.dart test/soft_keyboard_log_test.dart \
@@ -561,7 +569,10 @@ jobs:
             test/hjviewer_keys_test.dart test/hjviewer_semantics_test.dart \
             test/hjviewer_session_look_test.dart test/hjviewer_title_line_test.dart \
             test/hjv_caption_test.dart test/hjviewer_text_scale_test.dart \
-            test/hjviewer_settings_split_test.dart; do
+            test/hjviewer_settings_split_test.dart test/hold_drag_cancel_test.dart \
+            test/file_manager_bottom_sheet_test.dart test/file_model_test.dart \
+            test/waiting_for_image_dialog_test.dart test/reconnect_timer_test.dart \
+            test/hjviewer_monitor_test.dart; do
             if [ ! -f "$t" ]; then echo "::error::$t is not in the patched tree"; exit 1; fi
           done
           flutter pub get

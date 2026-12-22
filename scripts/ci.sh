@@ -183,8 +183,10 @@ E2E_LEAST_STRICT=$((E2E_LEAST_STRICT + 1))
 E2E_LEAST_STRICT=$((E2E_LEAST_STRICT + 10))
 # by the filter of build_e2e_client's cargo test --lib <filter>; hjv as the staff-only gate's E2E
 # counted it (260, 2026-10-17, the series with src/hjviewer_access); 345 with 1.9.1's series
-# (2026-10-26: 1.9.0's run counted 344, client patch 0160 adds one)
-declare -A UNIT_LEAST=([hjv]=345 [hjviewer_wol]=6)
+# (2026-10-26: 1.9.0's run counted 344, client patch 0160 adds one); 355 with 1.9.5's idle exit
+# (2026-12-22: 7 in hjviewer_idle, 2 in hjviewer_account::api, 1 in hjviewer_account::pc)
+# [[PICTURE]]
+declare -A UNIT_LEAST=([hjv]=355 [hjviewer_wol]=6)
 # and the update code's tests in the e2e stage's build without the update keys (2026-10-14; 159 as
 # 1.9.0's run and 1.9.1's series count them, 2026-10-26)
 UNIT_LEAST[hjviewer_update-nokeys]=159
@@ -971,6 +973,12 @@ CLIENT_DART_TESTS+=" test/download_paths_test.dart"
 # picture (client patches 0193-0194). The key bar's Backspace and the stray 1 (0183-0187) change
 # soft_keyboard_input_test.dart and hjviewer_semantics_test.dart, listed above
 CLIENT_DART_TESTS+=" test/hjviewer_video_refresh_test.dart"
+# 1.9.5: the phone's monitor button (client patch 0213). The key bar (0212, 0214,
+# 0215, 0216) is in hjviewer_phone_test.dart, listed above
+CLIENT_DART_TESTS+=" test/hjviewer_monitor_test.dart"
+# [[PICTURE]]
+# [[DUAL]]
+# [[KEYBOARD]]
 # Pure Dart tests that a work package not in client/patches yet adds: run when the patched tree
 # has them, else skipped with a note. Once the patch is in, move them to CLIENT_DART_TESTS, so that
 # a dropped patch fails (the account screens' tests, design v3 7-5, moved with client patch 0033).
