@@ -1005,8 +1005,8 @@ Android 잡의 번들 단계가 내는 메시지는 다음과 같습니다.
 
 최소 버전 정책의 Play 쪽 값은 그 버전이 Google Play의 **프로덕션**에 나온 것을 본 뒤에만 올립니다(`hjv-release policy --play-live <versionCode>`). 정책의 Play 항목 하나가 Play에서 받은 앱을 모두 판정하기 때문입니다. 테스터만 받은 버전으로 올리면 다른 사람은 Play에 아직 없는 업데이트를 안내받고, 최소 버전까지 올리면 막힙니다.
 
-- **Play Console**(근거): 소유자가 테스트 및 출시 → 최신 버전 및 번들에서 그 버전의 트랙이 프로덕션인지 봅니다. 100%로 낸 것이어야 하고, 심사 중이면 아직 나온 것이 아닙니다.
-- 출시 기록 `store-releases.txt`의 `play <버전> <versionCode> upload production …` 줄. 소유자가 본 버전, 번호, 날짜로 손으로 더합니다([store-release.md](store-release.md)의 "출시 기록"). `upload alpha …` 줄은 비공개 테스트에 올렸다는 뜻이고, 스토어 실행이 더합니다.
+- **Play Console**(하나뿐인 근거): 소유자가 테스트 및 출시 → 최신 버전 및 번들에서 그 버전의 트랙이 프로덕션인지 봅니다. 100%로 낸 것이어야 하고, 심사 중이면 아직 나온 것이 아닙니다.
+- 출시 기록 `store-releases.txt`의 `play <버전> <versionCode> upload production …` 줄은 근거가 되지 않습니다. 심사에 보낸 날 손으로 더하므로([store-release.md](store-release.md)의 "출시 기록") 아직 심사 중이거나 거절된 버전에도 있습니다. `upload alpha …` 줄은 비공개 테스트에 올렸다는 뜻이고, 스토어 실행이 더합니다.
 - **스토어 실행의 status**: `gh workflow run store.yml -R yonsei-projecttf/hjviewer-private -f platform=android -f action=status -f build=<versionCode>`. 편집 없이 `applications.tracks.releases.list`로 alpha와 internal의 출시만 읽으므로, 프로덕션의 근거가 되지 않습니다. 비공개 테스트에 올린 번들의 심사가 끝났는지 볼 때 씁니다. 실행 요약에 "Google Play alpha: versionCode N PUBLISHED" 같은 한 줄을, 아티팩트에 JSON을 남깁니다.
 - 업로드한 실행의 요약 "Uploaded kr.ac.yonsei.hjviewer versionCode N to Google Play alpha (completed)"는 Play가 커밋을 받아들였다는 뜻일 뿐입니다. 그 뒤 Google 심사가 있습니다.
 

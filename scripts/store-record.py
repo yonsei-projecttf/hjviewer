@@ -9,7 +9,8 @@
     appstore 1.9.1 263120249 release - <40-digit commit> 2026-11-02 store #15
     play 1.9.5 263162030 upload production <40-digit commit> 2026-12-23 by hand in Play Console
 
-(the last one is written for a release made by hand in the Play Console: add --track production)
+(the last one is written for a release made by hand in the Play Console, the day it goes to Google's
+review: add --track production. It says that the version is taken, not that it is out)
 
 tools/hjv-release (src/store.rs) reads the same lines by the same rule: lines end at \n only (the \r
 of a CRLF line is taken off), fields are separated by spaces and tabs, a line with any other

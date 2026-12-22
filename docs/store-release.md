@@ -77,19 +77,19 @@ versionCode와 CFBundleVersion은 빌드 실행의 요약(Play 번들 줄)과 �
 play 1.9.1 <versionCode> upload alpha <소스 커밋 40자리> 2026-10-28 store #12 build-run <run_id>
 appstore 1.9.1 <빌드> submit - <소스 커밋 40자리> 2026-10-28 store #13
 appstore 1.9.1 <빌드> release - <소스 커밋 40자리> 2026-11-02 store #15
-play <버전> <versionCode> upload production <소스 커밋 40자리> <날짜> by hand in Play Console
+play <버전> <versionCode> upload production <소스 커밋 40자리> <날짜> by hand in Play Console, sent for review <보낸 날>
 ```
 
-- **쓰는 곳**: Release record 잡(upload, submit, release가 성공했을 때, contents API로, 다른 실행이 먼저 쓰면 다시 읽고 5번까지). 커밋 메시지에 `[skip ci]`가 붙습니다. 콘솔에서 손으로 한 일은 같은 꼴로 손으로 더합니다. Google Play의 프로덕션 출시가 그렇습니다. 소유자가 Play Console에서 본 버전, versionCode, 나온 날을 알려 주면 에이전트가 더합니다. 소스 커밋은 태그 `client-<버전>`의 커밋입니다.
+- **쓰는 곳**: Release record 잡(upload, submit, release가 성공했을 때, contents API로, 다른 실행이 먼저 쓰면 다시 읽고 5번까지). 커밋 메시지에 `[skip ci]`가 붙습니다. 콘솔에서 손으로 한 일은 같은 꼴로 손으로 더합니다. Google Play의 프로덕션 출시는 소유자가 **심사에 보냈다고 알린 날** 에이전트가 더합니다. 나온 날까지 미루면 그 사이에는 같은 버전을 다시 빌드하거나 그 버전의 다른 빌드를 스토어 실행으로 올려도 막을 줄이 없습니다. 스토어 실행의 upload 줄도 심사가 끝나기 전에 생깁니다. 그래서 이 줄은 그 버전과 번호를 이미 썼다는 뜻이고, 프로덕션에 나왔다는 근거가 아닙니다. 소스 커밋은 태그 `client-<버전>`의 커밋입니다.
 
   ```sh
-  # 줄의 날짜는 적는 날(UTC)이므로, 나온 날은 메모에 적습니다
+  # 줄의 날짜는 적는 날(UTC)이므로, 보낸 날은 메모에 적습니다
   GH_TOKEN=$(gh auth token) python3 -I scripts/store-record.py add --repo yonsei-projecttf/hjviewer-private \
     --store play --version <버전> --build <versionCode> --action upload --track production \
-    --source <태그의 커밋 40자리> --note "by hand in Play Console, released <나온 날>"
+    --source <태그의 커밋 40자리> --note "by hand in Play Console, sent for review <보낸 날>"
   ```
 
-  같은 버전과 빌드의 줄이 이미 있으면(alpha에 먼저 낸 버전) 더하지 않습니다. 규칙은 버전 단위라서 트랙이 달라도 그 줄로 충분합니다. 여러 버전의 줄이 밀렸으면 낮은 버전부터 더합니다. 더 높은 버전의 줄이 있으면 낮은 버전의 줄은 거부됩니다.
+  같은 버전과 빌드의 줄이 이미 있으면(alpha에 먼저 낸 버전) 더하지 않습니다. 규칙은 버전 단위라서 트랙이 달라도 그 줄로 충분합니다. 여러 버전의 줄이 밀렸으면 낮은 버전부터 더합니다. 더 높은 버전의 줄이 있으면 낮은 버전의 줄은 거부됩니다. 이미 나와 있는 버전의 줄을 뒤늦게 더할 때는 메모를 `by hand in Play Console, released <나온 날>`로 적습니다.
 - **읽는 곳**: 스토어 실행의 Checks, 빌드 실행의 Android·iOS 잡 첫 단계, TestFlight 업로드 실행의 첫 단계, `hjv-release policy`(App Store 관문 T3). 주석과 빈 줄 밖의 모든 줄이 `스토어 버전 숫자빌드 동작 …` 꼴이어야 합니다. 빌드 번호는 숫자 1–18자리입니다. 줄은 `\n`에서만 나누고(CRLF 줄 끝의 `\r`은 뺌), 칸은 공백과 탭으로만 나눕니다. 탭 밖의 제어 문자나 U+2028·U+2029가 든 줄은 주석이어도 모르는 줄입니다. 두 읽는 쪽(`scripts/store-record.py`, `tools/hjv-release`)이 같은 규칙으로 읽습니다. 모르는 줄이 있으면 셋 다 멈춥니다. 자리 표시(`<…>`)가 남은 줄을 넣지 않습니다.
 - **규칙은 (스토어, 버전) 단위**입니다. 같은 1.9.0도 Android와 iOS의 빌드 번호가 달랐고, 버전이 갈라지기도 하므로 다른 스토어의 줄로는 거부하지 않습니다.
   - 같은 버전·빌드·동작은 통과합니다(다시 실행).
@@ -110,11 +110,11 @@ play <버전> <versionCode> upload production <소스 커밋 40자리> <날짜> 
 | 3 | 같은 실행의 APK로 확인(APK 설치본 기기) | `store.yml ios status`로 처리를 본 뒤 TestFlight에서 확인 | 소유자 |
 | 4 | 태그 `client-<버전>`, 산출물을 `build/release-<버전>/`에(스토어 정책을 낼 때까지 지우지 않음) | 같음 | 에이전트 |
 | 5 | 패키지 정책(Windows·APK, 빌드 뒤 7일 안) | ios는 그대로(`--hold ios`). 스토어 항목(android_play, ios)은 늘 스토어 정책(9번)에서 올리고, App Store 제출 중에는 반드시 그대로 | 에이전트 초안, 소유자 서명 |
-| 6 | 전제: 서버에 이 버전의 hjv-api가 돌고 있음(1.9.1: 계정 삭제, [server-runbook.md](server-runbook.md) 9-10. 1.9.2: 데모 PC, 9-11 확인의 `lifetimes:` 줄). **소유자가 1의 `-play` AAB를 Play Console에서 프로덕션에 출시**(아래 "Google Play 프로덕션 출시"). 4번의 태그까지 끝나 더 고칠 것이 없을 때 올립니다. 비공개 테스트에만 먼저 낼 때는 "내보내도 됨" → `store.yml android upload run_id=<1의 실행 ID>` | 같은 전제. "내보내도 됨" → `store.yml ios submit`(첫 App Store 버전은 아래) | Android는 소유자. iOS는 소유자 승인, 에이전트 실행 |
+| 6 | 전제: 서버에 이 버전의 hjv-api가 돌고 있음(1.9.1: 계정 삭제, [server-runbook.md](server-runbook.md) 9-10. 1.9.2: 데모 PC, 9-11 확인의 `lifetimes:` 줄). **소유자가 1의 `-play` AAB를 Play Console에서 프로덕션에 출시**(아래 "Google Play 프로덕션 출시"). 4번의 태그까지 끝나 더 고칠 것이 없을 때 올립니다. 심사에 보냈다고 알리면 에이전트가 출시 기록에 `production` 줄을 더합니다(위 "출시 기록"). 비공개 테스트에만 먼저 낼 때는 "내보내도 됨" → `store.yml android upload run_id=<1의 실행 ID>` | 같은 전제. "내보내도 됨" → `store.yml ios submit`(첫 App Store 버전은 아래) | Android는 소유자, 기록은 에이전트. iOS는 소유자 승인, 에이전트 실행 |
 | 7 | Google 심사(보통 몇 시간, 드물게 7일 넘게) | App Review | — |
 | 8 | 소유자가 Play Console에서 프로덕션에 나온 것을 봄(버전, versionCode, 나온 날) | 수동 출시면 `store.yml ios release`. after-approval이면 status가 `READY_FOR_DISTRIBUTION`을 보인 뒤 `store.yml ios release`를 한 번(이미 출시됨으로 성공하고 기록 줄을 남김) | Android는 소유자, iOS는 에이전트 |
 | 9 | 스토어 정책: `--play-live <versionCode>`(8번에서 본 것만). 첫 android_play 항목은 `--min android_play=<android의 min>`으로 | 스토어 정책: `--appstore-live <버전>` | 에이전트 초안, 소유자 서명 |
-| 10 | 출시 기록에 `production` 줄을 손으로 더함(위 "출시 기록") | Release record 잡이 남긴 줄 확인. 손으로 제출하거나 출시했으면 손으로 더함 | 에이전트 |
+| 10 | 출시 기록에 6번의 `production` 줄이 있는지 확인 | Release record 잡이 남긴 줄 확인. 손으로 제출하거나 출시했으면 손으로 더함 | 에이전트 |
 
 - 글만 고친 커밋(메타데이터 거절 뒤 등)이면 `store.yml`의 SHA가 `build.yml`보다 앞서도 됩니다. 빌드는 `build.yml`의 커밋, 스토어 글은 `store.yml`의 커밋에서 옵니다.
 
@@ -135,11 +135,11 @@ play <버전> <versionCode> upload production <소스 커밋 40자리> <날짜> 
    - 저장만 하면 심사가 시작되지 않습니다. 게시 개요에서 보내야 합니다.
    - 만들다 만 임시 버전이나 100%가 아닌 출시가 남아 있으면 새 버전을 만들 수 없습니다. 먼저 지우거나 100%로 올립니다.
    - alpha에 먼저 올린 버전이면 같은 파일을 다시 올리지 않고 [라이브러리에서 추가]로 그 번들을 고릅니다.
-4. **심사**: 보통 몇 시간이고, 드물게 7일을 넘습니다. 통과하면 바로 나갑니다(관리형 게시를 꺼 둠, P4). 그동안 데모 PC를 켜 두고, 콘솔에서 다른 변경을 보내지 않습니다(심사 순서가 뒤로 밀릴 수 있음).
-5. **나온 뒤**: 소유자가 테스트 및 출시 → 최신 버전 및 번들에서 트랙이 프로덕션인지 보고, 버전, versionCode, 나온 날을 알려 줍니다. 에이전트가 출시 기록에 줄을 더하고(위 "출시 기록"), 다음 스토어 정책에 `--play-live <versionCode>`를 씁니다. 그 전에는 정책의 Play 쪽 값을 올리지 않습니다.
+4. **심사**: 소유자가 보냈다고 알리면 에이전트가 그날 출시 기록에 줄을 더합니다(위 "출시 기록"). 지금 나가 있는 버전의 줄이 아직 없으면 그것부터 더합니다. 심사는 보통 몇 시간이고, 드물게 7일을 넘습니다. 통과하면 바로 나갑니다(관리형 게시를 꺼 둠, P4). 그동안 데모 PC를 켜 두고, 콘솔에서 다른 변경을 보내지 않습니다(심사 순서가 뒤로 밀릴 수 있음).
+5. **나온 뒤**: 소유자가 테스트 및 출시 → 최신 버전 및 번들에서 트랙이 프로덕션인지 보고, 버전, versionCode, 나온 날을 알려 줍니다. 에이전트가 다음 스토어 정책에 `--play-live <versionCode>`를 씁니다. 그 근거는 소유자가 본 이 화면뿐입니다(출시 기록의 줄은 보냈다는 뜻). 그 전에는 정책의 Play 쪽 값을 올리지 않습니다.
 6. **잘못 나갔을 때**: 출시 관리 → 출시 중지로 멈춥니다. 아직 받지 않은 휴대폰에는 앞 버전이 나가지만, 이미 받은 휴대폰은 그 버전으로 남습니다. 고친 것은 더 높은 버전과 번호로 빌드해 심사를 다시 받습니다.
 
-손으로 내도 그대로 저절로 되는 일이 있습니다. 빌드 실행이 AAB를 만들어 서명하고 검사합니다(versionCode, 권한, 16KB 페이지 등). AAB는 30일 동안 남습니다. 출시 기록에 그 버전의 줄이 있으면 빌드 실행의 첫 단계가 같은 버전을 다시 빌드하지 않습니다. 그래서 5번의 줄을 빠뜨리지 않습니다.
+손으로 내도 그대로 저절로 되는 일이 있습니다. 빌드 실행이 AAB를 만들어 서명하고 검사합니다(versionCode, 권한, 16KB 페이지 등). AAB는 30일 동안 남습니다. 출시 기록에 그 버전의 줄이 있으면 빌드 실행의 첫 단계가 같은 버전을 다시 빌드하지 않습니다. 그래서 4번의 줄을 나온 뒤로 미루지 않습니다.
 
 ### 첫 App Store 버전만
 
@@ -194,7 +194,7 @@ App Store Connect 오류는 Apple의 코드와 설명을 출력합니다(비밀�
 
 | # | 할 일 |
 |---|---|
-| P1 | 테스트 및 출시 → 프로덕션에서 지금 나가 있는 버전, versionCode, 나온 날을 봅니다. 그 줄을 출시 기록에 손으로 넣을 때 씁니다(위 "출시 기록"). 다음 버전의 줄보다 먼저 넣습니다 |
+| P1 | 테스트 및 출시 → 프로덕션에서 지금 나가 있는 버전, versionCode, 나온 날을 봅니다. 그 줄을 출시 기록에 손으로 넣을 때 씁니다(위 "출시 기록"). 다음 버전의 줄보다 먼저 넣어야 하므로, 늦어도 다음 버전을 심사에 보냈다고 알릴 때 함께 알려 줍니다 |
 | P2 | 소유자 계정이 내부 테스트에 참여했다면 나갑니다. 내부 테스트에 참여한 계정은 프로덕션의 버전도 비공개 테스트의 버전도 받지 않습니다. 확인용 Android 기기 하나는 APK 설치본으로 둡니다 |
 | P3 | 스토어 실행으로 비공개 테스트에 올릴 때만: 서비스 계정이 없으면 만들고([ci.md](ci.md)의 "Google Play 업로드" 6단계), HJViewer에 '앱을 테스트 트랙으로 출시' 권한으로 초대합니다. 프로덕션에는 출시할 수 없는 권한입니다. 목록을 읽다가 권한 오류가 계속 나면 '앱 정보 보기(읽기 전용)'를 더합니다 |
 | P4 | 게시 개요에서 관리형 게시를 끕니다 |

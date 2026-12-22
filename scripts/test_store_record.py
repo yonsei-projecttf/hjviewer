@@ -202,11 +202,12 @@ class StoreRecordTest(unittest.TestCase):
         fake = FakeGitHub(RECORD)
         code, out = self.run_script(["add", "--repo", REPO, "--store", "play", "--version", "1.9.5", "--build",
                                      "263162030", "--action", "upload", "--track", "production", "--source", B,
-                                     "--note", "by hand in Play Console"], fake)
+                                     "--note", "by hand in Play Console, sent for review 2026-12-23"], fake)
         self.assertEqual(code, 0, out)
         self.assertRegex(fake.record.splitlines()[-1],
-                         rf"^play 1\.9\.5 263162030 upload production {B} \d{{4}}-\d\d-\d\d by hand in Play Console$")
-        # the version is taken for the store run and for a build, whatever the track
+                         rf"^play 1\.9\.5 263162030 upload production {B} \d{{4}}-\d\d-\d\d "
+                         "by hand in Play Console, sent for review 2026-12-23$")
+        # the version is taken from then on, for the store run and for a build, whatever the track
         with self.assertRaisesRegex(sr.RecordError, "recorded with build 263162030"):
             sr.check(fake.record, "play", "1.9.5", "263162031", "upload")
         with self.assertRaisesRegex(sr.RecordError, "has play 1.9.5 build 263162030"):
