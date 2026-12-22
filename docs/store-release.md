@@ -1,6 +1,6 @@
 # 스토어 실행 (App Store, Google Play)
 
-1.9.1부터 App Store와 Google Play에 닿는 일은 **스토어 실행**이 합니다. 앱을 만드는 **빌드 실행**(`build.yml` → `client-build.yml`, [ci.md](ci.md))과 따로입니다. 빌드 실행은 TestFlight 내부 테스트에 올리는 일만 하고, Google Play에는 아무것도 올리지 않습니다. **Google Play의 프로덕션 출시는 스토어 실행이 아니라 소유자가 Play Console에서 손으로 합니다**(아래 "Google Play 프로덕션 출시"). 스토어 실행이 Play에 올리는 곳은 비공개 테스트 트랙 alpha뿐입니다.
+1.9.1부터 App Store와 Google Play에 닿는 일은 **스토어 실행**이 합니다. 앱을 만드는 **빌드 실행**(`build.yml` → `client-build.yml`, [ci.md](ci.md))과 따로입니다. 빌드 실행은 TestFlight에도 Google Play에도 아무것도 올리지 않습니다. TestFlight에는 `testflight=true`로 따로 시작한 실행이 앞 빌드 실행의 IPA를 올립니다. **Google Play의 프로덕션 출시는 스토어 실행이 아니라 소유자가 Play Console에서 손으로 합니다**(아래 "Google Play 프로덕션 출시"). 스토어 실행이 Play에 올리는 곳은 비공개 테스트 트랙 alpha뿐입니다.
 
 - **시작**: 비공개 빌드 저장소 `yonsei-projecttf/hjviewer-private`의 `.github/workflows/store.yml`을 손으로(dispatch) 시작합니다. 태그 푸시, 커밋 푸시, 일정으로는 시작하지 않습니다. 스토어에 내는 결정은 사람이 하고, Actions 시간도 아끼기 위해서입니다.
 - **코드**: `store.yml`은 이 저장소의 `.github/workflows/store-release.yml`을 확인한 커밋(40자리 SHA)에 고정해 부릅니다. 모든 잡이 그 파일의 저장소와 커밋(`job.workflow_repository`, `job.workflow_sha`)을 자격 증명 없이 체크아웃합니다. 불려 온 워크플로에서 `github.repository`와 `github.sha`는 부른 쪽(비공개 저장소)을 가리키기 때문입니다.
@@ -87,6 +87,10 @@ play <버전> <versionCode> upload production <소스 커밋 40자리> <날짜> 
   GH_TOKEN=$(gh auth token) python3 -I scripts/store-record.py add --repo yonsei-projecttf/hjviewer-private \
     --store play --version <버전> --build <versionCode> --action upload --track production \
     --source <태그의 커밋 40자리> --note "by hand in Play Console, sent for review <보낸 날>"
+  # App Store Connect에서 손으로 제출하고 출시한 버전: submit 줄을 먼저, release 줄을 나중에
+  GH_TOKEN=$(gh auth token) python3 -I scripts/store-record.py add --repo yonsei-projecttf/hjviewer-private \
+    --store appstore --version <버전> --build <CFBundleVersion> --action <submit 또는 release> \
+    --source <태그의 커밋 40자리> --note "by hand in App Store Connect, <한 일과 날>"
   ```
 
   같은 버전과 빌드의 줄이 이미 있으면(alpha에 먼저 낸 버전) 더하지 않습니다. 규칙은 버전 단위라서 트랙이 달라도 그 줄로 충분합니다. 여러 버전의 줄이 밀렸으면 낮은 버전부터 더합니다. 더 높은 버전의 줄이 있으면 낮은 버전의 줄은 거부됩니다. 이미 나와 있는 버전의 줄을 뒤늦게 더할 때는 메모를 `by hand in Play Console, released <나온 날>`로 적습니다.
@@ -119,7 +123,7 @@ play <버전> <versionCode> upload production <소스 커밋 40자리> <날짜> 
 - 내부 테스터가 소유자 한 사람뿐인 동안에는 2번의 TestFlight 업로드를 Windows 게이트를 기다리지 않고 성공한 빌드 실행 바로 뒤에 해도 되고(소유자가 Windows, Android, iPhone 세 기기를 한 번에 확인하게 하려는 것이며, 1.9.4를 그렇게 했음), 그 뒤에 찾은 결함은 그 버전을 다시 빌드하지 않고 새 버전으로 고칩니다([ci.md](ci.md)의 "앱 버전").
 - 글만 고친 커밋(메타데이터 거절 뒤 등)이면 `store.yml`의 SHA가 `build.yml`보다 앞서도 됩니다. 빌드는 `build.yml`의 커밋, 스토어 글은 `store.yml`의 커밋에서 옵니다.
 
-- 둘째 App Store 버전부터는 `release_type=after-approval`, `phased=true`로 냅니다(소유자 결정: 승인 즉시 자동 + 단계적 출시). 문제가 보이면 App Store Connect에서 단계적 출시를 일시 중지합니다(합계 30일까지). 둘째 버전으로 낼 1.9.5는 단계적 출시 없이 냅니다(소유자 결정, 2026-12-22: 승인되면 저절로 출시, 단계적 출시는 끔). 곧이어 최소 버전을 올릴 계획이라 누구나 바로 받을 수 있어야 하기 때문입니다. 1.9.5는 스토어 실행이 아니라 소유자가 App Store Connect에서 손으로 제출합니다. App Store Connect의 버전만 2026-12-22에 만들어 두었고, 빌드를 TestFlight에서 확인한 뒤 Google Play와 같은 날 냅니다. 손으로 한 제출과 출시의 줄은 출시 기록에 손으로 더합니다(10번). 제출하기 전에 콘솔의 심사 메모에 Apple의 승인 문단이 있는지 봅니다([store/README.md](../store/README.md)의 "심사 메모". 1.9.4의 메모에 넣어 둔 것이 새 버전에 그대로 와 있어야 함).
+- 둘째 App Store 버전부터는 `release_type=after-approval`, `phased=true`로 냅니다(소유자 결정: 승인 즉시 자동 + 단계적 출시). 문제가 보이면 App Store Connect에서 단계적 출시를 일시 중지합니다(합계 30일까지). 둘째 버전으로 낼 1.9.5는 단계적 출시 없이 냅니다(2026-12-22의 권장안: 승인되면 저절로 출시, 단계적 출시는 끔. 제출할 때 소유자가 확인). 곧이어 최소 버전을 올릴 계획이라 누구나 바로 받을 수 있어야 하기 때문입니다. 1.9.5는 스토어 실행이 아니라 소유자가 App Store Connect에서 손으로 제출합니다. App Store Connect의 버전만 2026-12-22에 만들어 두었고, 빌드를 TestFlight에서 확인한 뒤 Google Play와 같은 날 냅니다. 손으로 한 제출과 출시의 줄은 출시 기록에 손으로 더합니다(10번). 제출하기 전에 콘솔의 심사 메모에 Apple의 승인 문단이 있는지 봅니다([store/README.md](../store/README.md)의 "심사 메모". 1.9.4의 메모에 넣어 둔 것이 새 버전에 그대로 와 있어야 함).
 - **두 스토어의 심사가 겹치면** 두 심사자가 데모 계정 하나와 데모 PC를 함께 씁니다. 틀린 비밀번호 한도에 함께 걸릴 수 있으므로, 하루 이상 엇갈려 낼지는 소유자가 정합니다(1.9.5는 같은 날 내기로 함, 2026-12-22). 심사 중에는 데모 계정이 잠기지 않았는지 허브-운영에게 봐 달라고 합니다.
 - **App Store 제출이 열려 있는 동안**(제출부터 승인·거절까지) 정책의 ios latest와 min은 심사 중인 버전 이하로 둡니다. 심사 기기는 TestFlight 화면을 보므로, 정책이 앞서면 배너와 [TestFlight 열기]가 나옵니다. 정책 초안을 만들기 전에 `store.yml ios status`의 심사 중인 버전과 대조합니다.
 - **상태 확인 예산**: status는 플랫폼마다 하루 4번까지만 돌립니다. 심사 결과는 스토어의 알림 메일을 먼저 봅니다. status를 되풀이해 dispatch하지 않습니다(`/loop`, Monitor도 쓰지 않음).
@@ -299,5 +303,5 @@ node --test scripts/asc-store.test.mjs                                      # �
 
 ```sh
 python3 -I scripts/play-upload.py --package kr.ac.yonsei.hjviewer --aab <AAB> --mode dry-run --version-code <versionCode> --notes-file store/play/ko-KR/release_notes.txt
-node scripts/asc-store.mjs submit --version 1.9.1 --build <CFBundleVersion> --dry-run
+node scripts/asc-store.mjs submit --version "$(cat store/appstore/version.txt)" --build <CFBundleVersion> --dry-run
 ```
