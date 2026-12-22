@@ -72,9 +72,10 @@ App Store Connect와 Google Play Console에 그대로 보일 글의 원본입니
 | 파일 | Play Console의 칸 | 한도 |
 |---|---|---|
 | `version.txt` | 출시 이름의 버전(스토어 실행의 `version`과 같아야 함). iOS와 버전이 갈라질 수 있어 따로 둠 | X.Y.Z |
-| `ko-KR/release_notes.txt` | 비공개 테스트 트랙 `alpha`의 출시 노트(ko-KR) | 아래 두 줄을 더해 500자 |
+| `ko-KR/release_notes.txt` | 출시 노트(ko-KR). 프로덕션에 손으로 낼 때와 스토어 실행이 비공개 테스트 트랙 `alpha`에 올릴 때 같은 글을 씀 | 아래 두 줄을 더해 500자 |
 
-- 업로드 단계가 노트 끝에 두 줄을 더합니다: `HJViewer <버전> (<versionCode>)`와 `소스 코드(AGPL-3.0): https://github.com/<저장소>/tree/<커밋>`. Play 빌드에는 고지 파일이 없으므로 테스터가 그 빌드의 소스를 찾게 하는 줄입니다(AGPL). 검사는 versionCode 10자리, 커밋 40자, 저장소는 둘 가운데 긴 비공개 빌드 저장소의 이름으로 세어 합이 500자 안인지 봅니다.
+- **출시 노트는 스토어에서 모두가 읽습니다.** Google Play에 나가 있는 버전에서 바뀐 것을 씁니다. 그 사이에 Play에 올리지 않고 지나간 버전이 있으면 그 버전의 변경도 넣고, 이미 나간 버전에 있던 것은 뺍니다.
+- 노트 끝에 두 줄을 더합니다. 스토어 실행은 스스로 더하고, 프로덕션에 손으로 낼 때는 손으로 넣습니다([docs/store-release.md](../docs/store-release.md)의 "Google Play 프로덕션 출시"): `HJViewer <버전> (<versionCode>)`와 `소스 코드(AGPL-3.0): https://github.com/<저장소>/tree/<커밋>`. Play 빌드에는 고지 파일이 없으므로 앱을 받은 사람이 그 빌드의 소스를 찾게 하는 줄입니다(AGPL). 검사는 versionCode 10자리, 커밋 40자, 저장소는 둘 가운데 긴 비공개 빌드 저장소의 이름으로 세어 합이 500자 안인지 봅니다.
 - Play 글에는 iPhone, iPad, iOS, App Store, TestFlight를 쓰지 않습니다.
 - Play 등록정보(제목, 간단한 설명, 자세한 설명)와 그래픽은 자동화하지 않으므로 여기 없습니다. 손으로 넣습니다.
 

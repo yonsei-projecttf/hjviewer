@@ -107,7 +107,7 @@ prepush는 단위마다 그 단위가 읽는 모든 것(입력)의 SHA-256을 �
 - **단위**: server의 네 부분(`server:hbbs`, `server:api`, `server:relay`, `server:release`), client, deploy, e2e(e2e:build와 함께 한 단위), wol, 운영 연습(`drill:full`, `drill:quick`. full의 통과는 quick도 대신하지만 quick의 통과는 full을 대신하지 않음)입니다. leak은 모든 파일과 로컬 목록을 읽으므로 다시 쓰지 않고, prepush가 돌릴 때마다 돕니다.
 - **트리의 파일**: HEAD 트리의 모든 파일 가운데, 그 단위가 읽지 않는다고 증명한 경로를 뺀 나머지입니다(`scripts/ci.sh`의 `reuse_rules`에 있는 `REUSE_SKIP`, 빼는 규칙). 넣을 것을 적는 대신 뺄 것을 적으므로, 새 파일이나 잊은 파일은 그 단위를 돌게 합니다. 규칙은 경로 패턴입니다(`*`는 `/`도 넘음, 뒤의 `!<패턴>`이 앞에서 뺀 것을 되살림, 마지막으로 맞는 패턴이 정함).
 - **`scripts/ci.sh` 자신**: 파일 전체가 아니라 그 단위가 실제로 돌리는 코드만 셉니다. 그 단위의 시작 함수(`REUSE_CODE`)와 `finish`, 그 함수들이 이름으로 부르는 함수 전부(bash가 읽은 그대로라서 주석은 세지 않음), 그 함수들이 이름으로 쓰는 맨 위의 값(하한 `VECTORS_LEAST`, `E2E_LEAST_*`, `UNIT_LEAST`, `WOL_LEAST`, `*_INPUTS` 등을 bash가 가진 값으로. 트리와 CI 폴더의 경로는 `$ROOT`, `$CI`로 바꿔서), 함수 밖의 코드(시작, 잠금, 단계 고르기: 모든 단위)입니다. 그래서 client 단계의 함수나 그 하한을 고쳐도 server·deploy·e2e·wol의 통과는 그대로 씁니다. 다른 단위가 빌드한 실행 파일을 쓰는 단위의 코드에는 그 빌드의 함수도 듭니다. deploy·e2e·wol에는 hbbs·hbbr의 `server_hbbs_build`(체크아웃과 `HBBS_BUILD`의 빌드), deploy에는 hjv-api의 `server_api_build`(`HJV_API_COMMIT`, 릴리스 빌드), client·e2e에는 hjv-release의 `hjv_release_build`(릴리스 빌드. 두 단계도 이 함수로 빌드하므로 그 단계의 코드로 듦)입니다. 그래서 빌드 방식만 바꾼 커밋도 그 단위들을 다시 돌리고, 시험만 바꾼 커밋(`server_hbbs`, `server_api`, `cargo_tests`, `server_release`의 시험)은 그렇지 않습니다. prepush, 계획, 잠금의 함수(`prepush_*`, `reuse_*`, `lock_*`, `preflight*`, `log_head`)는 어느 단위의 코드에도 들지 않고, leak 단계가 그것을 확인합니다. 다만 prepush가 단위의 실행을 띄우는 방식(`unit_run`: `HJV_CI_STRICT=1`, 되살린 SIGINT·SIGQUIT, 옆의 일보다 낮은 우선순위)은 모든 단위의 코드입니다. prepush가 단위마다 어느 단계를 어떤 순서로 무엇 옆에서 돌리는지(`prepush_run`)는 어느 단위의 키에도 들지 않습니다. 실행의 결과가 아니라 차례와 겹침을 정하기 때문입니다. `unit_run`을 둘러싼 `prepush_start`(로그의 머리, 멈춤)도 키에 들지 않으므로, 단위의 실행에 더할 것(환경 변수 등)은 `prepush_start`가 아니라 `unit_run`에 둡니다. 그래도 `prepush_run`이나 `prepush_start`를 바꾼 뒤에는(예: deploy 옆의 일) 한 번 `HJV_CI_FRESH=1 scripts/ci.sh prepush`로 돌립니다. 여러 줄에 걸친 값을 함수 밖에 두면 그 줄이 모든 단위의 코드가 되므로, 재사용 규칙은 `reuse_rules` 함수 안에 둡니다.
-- **트리 밖**: 그 단위가 쓰는 도구의 판(모든 단위: Rust 툴체인 전체 `rustc -vV`, cargo, Python, bash, git, 커널, 이 PC에 설치된 패키지 목록의 해시(`/var/lib/dpkg/status`: 빌드가 링크하고 시험이 읽는 시스템 라이브러리, 일부 시험이 쓰는 Python 모듈, 도구의 `--version`이 말하지 않는 Ubuntu 판까지), cargo 홈의 설정 파일(`~/.cargo/config.toml`). 단계마다 더: unshare·ip, systemd-analyze, Rust 1.75·Node·actionlint, Docker·compose·buildx, 이 PC의 Docker 이미지 ID(`ubuntu:24.04`, `rust:1-bookworm`, `debian:bookworm-slim`, `caddy:2`), apt가 주는 nginx·Apache 판, curl·openssl·systemd·musl-gcc·Rust 타깃, sudo·iptables, libfaketime의 해시), 환경 변수(`HJV_*`, `E2E_*`, `CARGO*`, `RUST*`, `GITHUB_ACTIONS`. 실행 방식만 정하는 `HJV_CI_*`는 빼고. 그리고 프로그램이 글과 날짜를 정렬하고 읽는 로캘과 시간대 `LANG`, `LANGUAGE`, `LC_*`, `TZ`), 공개키 확인이 모든 추적 파일에서 찾는 32바이트 값(client, server:relay, deploy: `scripts/check-build-keys.py`가 그 값 모두를 공개 시험 키로 셈)입니다. Docker가 나중에 원격에서 받는 새 기반 이미지는 미리 알 수 없으므로 나이 제한이 막습니다.
+- **트리 밖**: 그 단위가 쓰는 도구의 판(모든 단위: Rust 툴체인 전체 `rustc -vV`, cargo, Python, bash, git, 커널, 이 PC에 설치된 패키지 목록의 해시(`/var/lib/dpkg/status`: 빌드가 링크하고 시험이 읽는 시스템 라이브러리, 일부 시험이 쓰는 Python 모듈, 도구의 `--version`이 말하지 않는 Ubuntu 판까지), cargo 홈의 설정 파일(`~/.cargo/config.toml`). 단계마다 더: unshare·ip, systemd-analyze, Rust 1.75·Node·actionlint와 앞 출시의 Android 번호(client. 출시 태그에서 읽으므로 태그가 생기면 다시 돎, 아래 "앱 버전"), Docker·compose·buildx, 이 PC의 Docker 이미지 ID(`ubuntu:24.04`, `rust:1-bookworm`, `debian:bookworm-slim`, `caddy:2`), apt가 주는 nginx·Apache 판, curl·openssl·systemd·musl-gcc·Rust 타깃, sudo·iptables, libfaketime의 해시), 환경 변수(`HJV_*`, `E2E_*`, `CARGO*`, `RUST*`, `GITHUB_ACTIONS`. 실행 방식만 정하는 `HJV_CI_*`는 빼고. 그리고 프로그램이 글과 날짜를 정렬하고 읽는 로캘과 시간대 `LANG`, `LANGUAGE`, `LC_*`, `TZ`), 공개키 확인이 모든 추적 파일에서 찾는 32바이트 값(client, server:relay, deploy: `scripts/check-build-keys.py`가 그 값 모두를 공개 시험 키로 셈)입니다. Docker가 나중에 원격에서 받는 새 기반 이미지는 미리 알 수 없으므로 나이 제한이 막습니다.
 - **다른 단위가 빌드한 실행 파일**: 도는 단위가 쓰는 hbbs·hbbr(server:hbbs가 빌드, deploy·e2e·wol이 씀)과 hjv-api(server:api가 빌드, deploy가 씀)의 기록(`<실행 파일>.stamp`, 아래 "작업 트리 여럿이 한 CI 폴더를 쓸 때")이 이 트리의 입력과 맞지 않으면, 그것을 빌드하는 부분을 다시 돌립니다. 그 부분의 통과를 다시 쓸 수 있어도, prepush에 그 부분을 주지 않았어도 그렇습니다(계획 줄의 까닭: `<단위> runs and needs this tree's hbbs: …`). 빌드 방식이 바뀌면 쓰는 단위도 다시 돕니다(위 "`scripts/ci.sh` 자신"). server:release가 빌드하는 hjv-release는 client가 그 기록이 이 트리와 맞지 않을 때, e2e가 매번 같은 함수로 스스로 빌드하고, E2E 클라이언트는 쓰는 단계가 스스로 빌드합니다.
 - **기록**: prepush가 엄격 모드로, 깨끗한 트리에서, 건너뛴 것 없이 통과한 단위만 남깁니다. 부분 실행(`HJV_E2E_PARTS`), 건너뛴 것이 있거나 `PARTIAL` 줄이 있는 실행, 엄격 모드가 아닌 실행, 단계를 따로 돌린 실행, 그 사이에 HEAD나 트리가 바뀐 실행은 남기지 않습니다. deploy의 `unchanged since …` 줄은 건너뛴 것이 아닙니다. 기록은 `build/ci/passes/<단위>/<키>.pass`(커밋, 트리, 그 트리의 경로, 시각, 로그)와 그 옆의 `<키>.inputs`(입력 목록. 나중의 계획이 무엇이 바뀌었는지 말할 때 씀)입니다. 키로 찾으므로 같은 CI 폴더를 쓰는 다른 작업 트리도 입력이 같으면 그 통과를 다시 씁니다. 빌드 폴더의 표시와 실행 파일의 기록이 그래도 안전하게 합니다. server 단계의 부분은 다른 부분이 실패해도 자기 종료 코드가 0이면 남습니다. 일주일이 지난 기록은 지웁니다. 같은 입력의 통과 기록이 있는데도 그 단위가 돈 실행(`HJV_CI_FRESH=1`, 다른 단위가 쓸 실행 파일 때문에 다시 돈 server의 부분)이 통과하지 못하면 그 기록을 지웁니다(`prepush: forgot the pass of …`). 단계를 따로 돌린 실행(`scripts/ci.sh <단계>`, 호출자가 잡은 잠금 아래에서도)도 깨끗한 트리에서 통과하지 못하면 그 단계의 단위들이 같은 입력으로 남긴 기록을 지웁니다(그 실행의 마지막 줄들 `scripts/ci.sh <단계>: forgot the pass of …`). 그래서 그런 실행은 시작할 때 입력을 세고(1–2초) 그 아래의 프로세스로 돕니다. 신호로 끝난 실행(종료 코드 128 초과)은 아무것도 지우지 않고, server 단계의 부분 가운데 이 실행에서 쓴 자기 로그(`build/ci/server-<부분>.log`)가 통과를 보여 주는 것은 그 기록을 지킵니다. 우연한 실패든 아니든 같은 입력의 가장 새 결과가 그 입력의 결과이므로, 다음 prepush는 그 단위를 다시 돌립니다. e2e:build가 실패하면 e2e의 기록이, 운영 연습의 빌드가 실패하면 두 연습(full, quick)의 기록이 그렇게 지워집니다. quick 연습이 통과하지 못하면 같은 입력의 full 연습 기록도 지웁니다. full의 통과가 quick을 대신하고, quick의 단계는 모두 full의 것이기 때문입니다.
 - **다시 쓰는 조건**: 같은 키의 기록이 `HJV_CI_REUSE_HOURS`시간(기본 24) 안의 것이고, 그 로그가 아직 있고 그 기록의 트리에서 한 그 통과를 보여 줄 때만입니다. 시각이 지금보다 뒤인 기록(그 뒤 이 PC의 시계가 뒤로 감)은 다시 쓰지 않습니다. 날짜에 따라 달라지는 시험이 있어 하루로 둡니다. `HJV_CI_FRESH=1`이면 그 실행에서 아무것도 다시 쓰지 않습니다. `HJV_CI_DEPLOY_ALL=1`(deploy의 세 경로까지 새로 하는 실행)도 아무것도 다시 쓰지 않습니다. 트리 밖의 파일을 가리키는 `HJV_API_ENV_FILE`, `HJV_RELEASE_SAMPLES`, `HJV_UPDATE_VECTORS`가 있는 실행은 다시 쓰지도 남기지도 않습니다.
@@ -154,7 +154,7 @@ prepush는 단위마다 그 단위가 읽는 모든 것(입력)의 SHA-256을 �
 | `scripts/package-server.sh`, `scripts/package-notices.sh`, `scripts/check-api-settings.py`, `scripts/test_check_api_settings.py`, `scripts/test_review_conf.py`, `scripts/test_guest_conf.py`, `scripts/test_hjv_update_verify.py` | deploy | 서버 묶음과 그 고지(고지는 hjv-relay 묶음도. server:relay의 거절 시험은 그 전에 멈춤), 운영 설정 검사, deploy의 오프라인 시험. 앱 빌드 워크플로도 고지를 이것으로 만들지만 그것은 GitHub에서 돎 |
 | `scripts/ci.sh` | 고친 함수나 값을 쓰는 단위 | 파일 전체가 아니라 함수와 값으로 나뉩니다(위 "통과 재사용"). 어느 단위가 다시 도는지는 `scripts/ci.sh prepush --plan`이 함수와 값의 이름과 함께 알려 줍니다. 함수 밖의 코드는 모든 단위, prepush·계획·잠금의 함수는 어느 단위도 아님 |
 | `scripts/ci-reuse.py`, `scripts/test_ci_reuse.py`, `scripts/ci-times.sh`, `scripts/build-signer.sh`, `scripts/leak-check.py`, `scripts/test_leak_check.py`, `scripts/export-patches.sh`, `scripts/make-icons.sh`, `scripts/make-splash-text.py` | - | prepush의 계획과 leak 단계(앞의 둘과 leak 검사), 운영자와 손으로 쓰는 도구. 읽는 단위가 없음 |
-| `scripts/` | client | 그 밖: 릴리스 기록(`release-info.py`, `testdata/`), 스토어 실행의 스크립트와 그 시험(`play-upload.py`, `asc-store.mjs`, `store-record.py`, `check-store-text.py`), 앱 빌드의 `run-summary.py`(`test_store_workflows.py`가 읽음)와 `set-client-version.sh`, 공개키 확인 시험, `hjv-fontsize-check.sh`와 그 기준, 의존성 권고 확인(`advisories.py`와 그 시험, `advisories-known.txt`) |
+| `scripts/` | client | 그 밖: 릴리스 기록(`release-info.py`, `testdata/`), Android 번호 확인(`android-version-code.py`와 그 시험), 스토어 실행의 스크립트와 그 시험(`play-upload.py`, `asc-store.mjs`, `store-record.py`, `check-store-text.py`), 앱 빌드의 `run-summary.py`(`test_store_workflows.py`가 읽음)와 `set-client-version.sh`, 공개키 확인 시험, `hjv-fontsize-check.sh`와 그 기준, 의존성 권고 확인(`advisories.py`와 그 시험, `advisories-known.txt`) |
 | `.gitattributes`, `.gitignore` | server:hbbs, server:api, server:relay, server:release, client, deploy, e2e, wol, drill | git이 파일을 꺼내고 세는 방식(실행 파일 기록의 재료, deploy의 작업 트리 사본) |
 | 32바이트 값(시험 키, 벡터의 키)을 더하거나 바꾼 파일, 어디에 있든 | server:relay, client, deploy | 공개키 확인이 git이 추적하는 모든 파일에서 그런 값을 찾아 공개 시험 키로 셈(입력의 `values` 줄) |
 
@@ -253,22 +253,22 @@ macOS와 Linux 앱은 빌드하지 않습니다.
   - 이 실행은 아무것도 빌드하지 않습니다. TestFlight upload 잡이 먼저 출시 기록, 그 빌드 실행(`build.yml`의 성공한 실행이고 같은 소스 커밋으로 이 워크플로를 불렀는지, 그 실행 커밋의 `build.yml` 모양, IPA 산출물이 남아 있는지: `scripts/store-record.py check-run --store appstore`, `hjv-release`의 출처 규칙), App Store Connect에 이 버전의 빌드가 없는지를 봅니다. 그다음 IPA를 받아 `SHA256SUMS`, `release.json`(이 IPA, 버전, 소스 커밋, 실행), IPA 안의 프로파일(App Store용인지)을 확인하고 올립니다.
   - 빌드 실행이 성공으로 끝나야 하므로(Dart 테스트 포함), 잡이 하나라도 실패한 실행의 빌드는 TestFlight에 가지 않습니다. IPA는 7일 뒤 지워지므로 그 안에 올립니다.
   - `testflight=true`는 `platforms=ios`와 `testflight_run`이 함께일 때만 받습니다. 비공개 저장소, App Store 프로파일로 서명한 빌드 실행, 아래의 App Store Connect 시크릿이 필요합니다. 업로드 키는 이 잡의 두 단계에만 갑니다.
-- **Google Play 업로드**: 빌드 실행은 Google Play에 올리지 않습니다(1.9.1부터). `play=true`는 Checks 잡이 바로 거부합니다. 비공개 서명 빌드의 Android 잡이 만든 AAB(`…-android-aarch64-play`, 30일 보관)를, 소유자가 같은 실행의 APK로 확인한 뒤 **스토어 실행**이 비공개 테스트 트랙 alpha에 올립니다([store-release.md](store-release.md)). 예: `gh workflow run store.yml -R yonsei-projecttf/hjviewer-private -f platform=android -f action=upload -f version=<버전> -f build=<versionCode> -f run_id=<빌드 실행 ID>`. Play의 심사 상태(앞 버전이 심사 중 등)가 빌드 실행을 실패시키지 않으므로, 그 실행의 APK와 Windows 패키지도 막히지 않습니다. 입력 `play`, `play_release`는 비공개 `build.yml`이 넘기므로 선언만 남아 있습니다.
+- **Google Play 업로드**: 빌드 실행은 Google Play에 올리지 않습니다(1.9.1부터). `play=true`는 Checks 잡이 바로 거부합니다. 비공개 서명 빌드의 Android 잡이 만든 AAB(`…-android-aarch64-play`, 30일 보관)를, 같은 실행의 APK로 확인한 뒤 소유자가 Play Console에서 **프로덕션**에 손으로 출시합니다([store-release.md](store-release.md)의 "Google Play 프로덕션 출시"). **스토어 실행**은 그 AAB를 비공개 테스트 트랙 alpha에만 올립니다. 예: `gh workflow run store.yml -R yonsei-projecttf/hjviewer-private -f platform=android -f action=upload -f version=<버전> -f build=<versionCode> -f run_id=<빌드 실행 ID>`. Play의 심사 상태(앞 버전이 심사 중 등)가 빌드 실행을 실패시키지 않으므로, 그 실행의 APK와 Windows 패키지도 막히지 않습니다. 입력 `play`, `play_release`는 비공개 `build.yml`이 넘기므로 선언만 남아 있습니다.
 - **확인 빌드(`check_only`)**: 출시 전에 코드가 세 플랫폼에서 빌드되는지만 봅니다(설계 3판 6-4, 결정 O2: 마지막 push 바로 뒤). 1.6.0의 공개키 필수 검사를 건너뛰므로 키를 만들기 전에도 돌릴 수 있습니다. 산출물 이름에 `-check`가 붙고 하루만 남으며, `testflight`나 `play`를 함께 켜면 실행이 바로 실패합니다. Windows는 서명하지 않고 Azure를 부르지 않습니다(아래 "Windows 코드 서명"). hjv-relay는 서버 값 없는 시험 빌드가 되고 Release를 만들지 않습니다. 예: `gh workflow run build.yml -R yonsei-projecttf/hjviewer-private -f platforms=all -f check_only=true`. 확인 빌드의 산출물은 나눠 주지 않습니다.
 - **태그**: GitHub CI를 다시 켜면 `v`로 시작하는 태그를 푸시할 때 전체를 빌드합니다(지금은 꺼 둠). 예: `git tag v0.1.0 && git push origin v0.1.0`
-- **결과물**: 실행 페이지 아래의 Artifacts에서 받거나 `gh run download <run-id>`를 씁니다. 보관 기간은 7일(워크플로의 `ARTIFACT_RETENTION_DAYS`)이므로 필요한 파일은 바로 받아 두세요. Play 번들(`…-android-aarch64-play`)만 30일입니다. 스토어 실행이 Play 심사가 늦어져도 그 번들을 올릴 수 있게 하기 위해서입니다(확인 빌드는 하루). 이름의 `<이름>`은 태그 빌드면 태그(`v0.1.0`), 수동 실행이면 `<앱 버전>-<커밋 7자리>`(예: `1.5.1-d2fa660`)입니다.
+- **결과물**: 실행 페이지 아래의 Artifacts에서 받거나 `gh run download <run-id>`를 씁니다. 보관 기간은 7일(워크플로의 `ARTIFACT_RETENTION_DAYS`)이므로 필요한 파일은 바로 받아 두세요. Play 번들(`…-android-aarch64-play`)만 30일입니다. Play에 올리는 때가 늦어져도 그 번들을 쓸 수 있게 하기 위해서입니다(확인 빌드는 하루). 이름의 `<이름>`은 태그 빌드면 태그(`v0.1.0`), 수동 실행이면 `<앱 버전>-<커밋 7자리>`(예: `1.5.1-d2fa660`)입니다.
 
 ## 잡 구성
 
 | 잡 | 러너 | 하는 일 | 결과물 (artifact) |
 |---|---|---|---|
-| Checks | ubuntu-24.04 | 입력(`platforms`, `testflight`와 `testflight_run`, 늘 거부하는 `play`, `check_only`와의 조합)·서버 변수·고정 공개키를 확인하고 소스 커밋을 고정합니다. 실행이 무엇을 하는지(플랫폼마다 빌드하는지, TestFlight 업로드인지) 정하고, 다른 잡은 모두 이 값을 읽습니다. | 없음 |
+| Checks | ubuntu-24.04 | 입력(`platforms`, `testflight`와 `testflight_run`, 늘 거부하는 `play`, `check_only`와의 조합)·서버 변수·고정 공개키와, Android를 빌드할 때는 Android 번호의 꼴(아래 "앱 버전")을 확인하고 소스 커밋을 고정합니다. 실행이 무엇을 하는지(플랫폼마다 빌드하는지, TestFlight 업로드인지) 정하고, 다른 잡은 모두 이 값을 읽습니다. | 없음 |
 | Bridge codegen | ubuntu-22.04 | 앱을 빌드하는 실행에서만 돕니다. 패치가 `src/flutter_ffi.rs`를 바꾸므로 flutter_rust_bridge 코드를 생성합니다. 같은 소스 커밋과 생성 도구의 결과가 캐시에 있으면(아래 "캐시") 생성 단계를 건너뛰고 그 파일을 올립니다. | 앱 빌드의 내부용 `bridge-artifact` (다른 아티팩트처럼 7일, 확인 빌드는 1일 보관. 아래 "릴리스 기록") |
 | Dart tests | ubuntu-24.04 | 생성된 bridge로 `flutter/test`의 Dart 테스트를 모두 돌립니다. 앱 패치가 더하거나 고친 테스트(제스처, iPhone 한글 입력, 화질 표시)가 하나라도 없으면 실패합니다. 어느 플랫폼 잡도 이 잡을 기다리지 않습니다. 이 잡이 실패하면 실행이 실패하므로, 그 실행의 IPA는 TestFlight에 가지 않고 패키지는 정책에 들어가지 않습니다. | 없음 |
 | Windows x64 | windows-2022 | Checks 잡 다음에 Bridge codegen과 함께 시작하고, 크레이트를 미리 받은 뒤(`cargo fetch`) cargo가 빌드하기 바로 앞에서 그 실행의 `bridge-artifact`를 기다립니다("Wait for the bridge files", Bridge codegen이 실패하면 그 자리에서 실패). vcpkg 의존성 → `build.py --flutter --hwcodec --vram`(Rust + Flutter) → 가상 디스플레이 드라이버, 프라이버시 모드용 `WindowInjection.dll` 포함 → 실행 파일 이름 바꾸기까지 한 앱 폴더(`rustdesk/`). 그 폴더와, 이 잡에만 있는 것(받은 크레이트의 라이선스, vcpkg 포트의 저작권 파일, `WindowInjection.dll`의 LICENSE)으로 만든 고지 파일 넷, 폴더의 모든 파일의 SHA-256 목록을 내부 아티팩트로 올립니다. 서명도 압축도 하지 않고, OIDC 토큰(`id-token`)이 없습니다. (RustDesk의 프린터 드라이버는 소스가 공개되지 않아 넣지 않습니다. 원격 인쇄는 꺼져 있습니다.) | `…-windows-payload` (내부용, 1일 보관, 아래 "Windows 코드 서명") |
 | Windows sign and pack | windows-2022 | Windows x64 잡이 끝난 뒤에 시작합니다. `id-token: write`를 가진 유일한 잡이고, 이 저장소의 스크립트, upstream 체크아웃과 패치(git), 고정한 checkout·artifact·`azure/login`·`Azure/artifact-signing-action`, rustup의 같은 Rust 1.75, 패커의 `pip install`과 `cargo build --locked`만 돕니다. 서명 검사의 시험 → 앱 폴더 받기와 목록 대조 → Preflight(핀, 드라이버, 남의 서명. 확인 빌드도) → (확인 빌드가 아니면) 앱 폴더의 서명 없는 PE 서명 → 자동 압축 해제 exe → (확인 빌드가 아니면) exe 서명 → 고지 파일, `release.json`, `SHA256SUMS`. 앱을 실행하지 않습니다. | `HJViewer-<이름>-windows-x86_64` (`HJViewer.exe`와 같은 파일인 `HJViewer-install.exe`. 확인 빌드는 서명 없음). 확인 빌드가 아니면 `…-windows-signatures`(Verify가 받은 서명의 보고서)도 |
 | Windows install test | windows-2022 | Windows sign and pack 잡이 끝난 뒤에 그 잡의 `…-windows-x86_64`를 받아 설치·업데이트·패커 보호 시험을 돌립니다(아래 "Windows 설치 시험", "Windows 업데이트·패커 연기 시험"). 시험은 전처럼 실패해도 잡을 실패시키지 않습니다. OIDC 토큰이 없습니다. | 없음 |
-| Android arm64 | ubuntu-24.04 | Windows처럼 Bridge codegen과 함께 시작하고 cargo가 빌드하기 바로 앞에서 bridge 파일을 기다립니다. 첫 단계(서드파티 빌드 코드보다 먼저): 이 저장소의 출시 기록 `store-releases.txt`에 이 버전의 Google Play 줄이 없는지(`scripts/store-record.py check-build`, 실행의 토큰으로 읽기만, 확인 빌드는 건너뜀) → vcpkg(NDK) → `cargo ndk`로 `librustdesk.so` → `flutter build apk --split-per-abi` → 키스토어가 있으면 build-tools의 zipalign·apksigner로 릴리스 서명(아래 "서명 시크릿"의 Android). 비공개 저장소의 서명 빌드는 이어서 `flutter build appbundle`로 AAB를 만들어 업로드 키로 서명하고 검사합니다(아래 "Google Play 업로드"). | `…-android-aarch64` 또는 `…-android-aarch64-debugsigned`. 비공개 서명 빌드는 `…-android-aarch64-play`(AAB)도 |
+| Android arm64 | ubuntu-24.04 | Windows처럼 Bridge codegen과 함께 시작하고 cargo가 빌드하기 바로 앞에서 bridge 파일을 기다립니다. 첫 단계(서드파티 빌드 코드보다 먼저): 이 저장소의 출시 기록 `store-releases.txt`에 이 버전의 Google Play 줄이 없는지(`scripts/store-record.py check-build`, 실행의 토큰으로 읽기만, 확인 빌드는 건너뜀) → Android 번호를 `client/version.env`에서 읽음(`scripts/android-version-code.py`, 확인 빌드도) → vcpkg(NDK) → `cargo ndk`로 `librustdesk.so` → `flutter build apk --split-per-abi` → 키스토어가 있으면 build-tools의 zipalign·apksigner로 릴리스 서명(아래 "서명 시크릿"의 Android) → APK의 versionCode가 그 번호인지 확인. 비공개 저장소의 서명 빌드는 이어서 `flutter build appbundle`로 AAB를 만들어 업로드 키로 서명하고 검사합니다(아래 "Google Play 업로드"). | `…-android-aarch64` 또는 `…-android-aarch64-debugsigned`. 비공개 서명 빌드는 `…-android-aarch64-play`(AAB)도 |
 | iOS | macos-26 (Xcode 26.6) | Bridge codegen이 끝난 뒤 시작합니다(기다리는 macOS 러너는 Linux 러너의 10배 값). 첫 단계: 출시 기록에 이 버전의 App Store 줄이 없는지 → vcpkg(arm64-ios) → Rust 정적 라이브러리 → `flutter build ipa` → 인증서가 있으면 서명된 IPA. TestFlight에는 올리지 않습니다(아래 TestFlight upload). | `…-ios` 또는 `…-ios-unsigned` |
 | TestFlight upload | macos-26 | `testflight`와 `testflight_run`을 준 실행에서만 돕니다. 그 실행은 아무것도 빌드하지 않습니다. 위 "실행"의 TestFlight 업로드: 출시 기록, 빌드 실행의 출처, App Store Connect의 같은 버전을 본 뒤 iOS 잡과 같은 Xcode를 고르고, 그 빌드 실행의 IPA를 받아 확인해 그 Xcode의 altool로 App Store Connect에 올립니다. 서명 키는 받지 않습니다. | 없음 (App Store Connect) |
 | hjv-relay | ubuntu-24.04 | 명령 공개키 확인 → musl-tools와 Rust(`RELAY_RUST_VERSION`, 개발 PC와 같은 판) → `scripts/package-relay.sh`로 정적 빌드와 묶음. 비공개 저장소의 출시 빌드만 서버 값(`HJV_SERVER`, `HJV_COMMAND_PUBKEY`)을 넣고, 나머지는 서버 값 없는 시험 빌드(`-test`, `run`을 거부)입니다. 실행 요약에 묶음의 SHA-256과 명령 키 지문이 나옵니다. | `hjviewer-relay-<판>-linux-x86_64[-test]` (`tar.gz`와 `SHA256SUMS`) |
@@ -297,10 +297,10 @@ Windows exe 하나로 피제어 PC와 제어 측을 모두 씁니다. 실행하�
 - **Windows 보조 DLL**: `WindowInjection.dll`(RustDeskTempTopMostWindow)은 별도 잡 대신 Windows 잡 안에서 빌드합니다.
 - **Bridge codegen의 패키지 해석**: 이 잡은 upstream처럼 Flutter 3.22.3(Dart 3.4)으로 돌고, 코드 생성에 쓸 패키지만 받습니다. upstream이 `extended_text`를 14.0.0에서 13.0.0으로 낮춰 받듯, 1.9.0부터 앱 잠금의 `local_auth_android`도 이 잡에서만 1.0.47에서 1.0.43으로 낮춰 받습니다. 1.0.44부터 Dart 3.5가 필요하기 때문입니다. 플랫폼 잡은 Flutter 3.24.5와 `pubspec.yaml`의 버전 그대로 빌드합니다. 1.9.0의 첫 배포용 빌드(실행 39363651119)는 이 줄이 없어 이 잡에서 멈췄습니다.
 - **Dart 테스트**: upstream CI에는 없는 잡입니다. 앱 패치가 고친 제스처와 키보드 동작을 Dart 테스트로 확인합니다. 순수 Dart 테스트는 개발 PC의 `scripts/ci.sh client`에서도 돕니다.
-- **앱 버전**: 각 플랫폼 잡이 빌드 전에 `scripts/set-client-version.sh`로 `client/version.env`의 버전을 적습니다(아래 "앱 버전").
+- **앱 버전**: 각 플랫폼 잡이 빌드 전에 `scripts/set-client-version.sh`로 `client/version.env`의 버전을 적습니다. Android의 versionCode도 그 파일의 값입니다(아래 "앱 버전").
 - **Windows 실행 파일 이름**: 서버 값이 있는 빌드는 앱 이름이 HJViewer입니다. 그런데 설치 프로그램은 `<앱 이름>.exe`를 서비스·시작프로그램·시작 메뉴·앱 제거에 등록하면서 파일은 원래 이름대로 복사합니다. 그래서 패키지 안의 실행 파일을 `HJViewer.exe`로 바꿔 묶습니다. 1.5.0까지는 `rustdesk.exe`라서 설치해도 자동 시작이 되지 않았습니다.
 - **Windows 설치 시험**: Windows install test 잡에서 돕니다. 서버 값이 있는 빌드는 러너에서 `--silent-install`로 설치해 보고, `HJViewer.exe`, 자동·실행 중인 서비스, 시작프로그램의 트레이 바로가기를 확인합니다. 설치 전에 서버 이름을 127.0.0.1로 돌려 러너가 운영 서버에 기기를 등록하지 않게 합니다. 몇 번 통과할 때까지는 실패해도 빌드를 멈추지 않습니다(continue-on-error). 결과는 그 단계의 표시로 확인합니다.
-- **Google Play용 AAB와 업로드 잡**: upstream은 APK만 만듭니다. 이 워크플로는 비공개 저장소의 서명 빌드에서 APK 다음에 arm64 AAB를 만들고, jarsigner로 한 번 서명한 뒤 검사합니다. apksigner로는 번들을 서명할 수 없습니다. 그 AAB는 스토어 실행이 Google Play 비공개 테스트 트랙 alpha에 올립니다([store-release.md](store-release.md)).
+- **Google Play용 AAB와 업로드 잡**: upstream은 APK만 만듭니다. 이 워크플로는 비공개 저장소의 서명 빌드에서 APK 다음에 arm64 AAB를 만들고, jarsigner로 한 번 서명한 뒤 검사합니다. apksigner로는 번들을 서명할 수 없습니다. 그 AAB는 소유자가 Google Play 프로덕션에 손으로 출시하고, 스토어 실행은 비공개 테스트 트랙 alpha에만 올립니다([store-release.md](store-release.md)).
 - **시간 제한**: 잡마다 `timeout-minutes`를 걸어, 멈춘 잡이 계속 비용을 쓰지 않게 했습니다.
 
 ## 비공개 빌드 저장소
@@ -367,18 +367,40 @@ jobs:
 
 ## 앱 버전
 
-사용자에게 나눠 주는 빌드는 **매번 이전보다 높은 버전**이어야 합니다(2026-10-10 사용자 결정). Android는 더 낮은 versionCode로 업데이트하지 못하고, App Store Connect는 같은 빌드 번호를 받지 않기 때문입니다.
+사용자에게 나눠 주는 빌드는 **매번 이전보다 높은 버전**이어야 합니다(2026-10-10 사용자 결정). Android의 번호(versionCode)도 버전과 함께 매번 올립니다. Android와 Google Play는 더 낮은 versionCode를 업데이트로 주지 않고, Google Play와 App Store Connect는 한 번 받은 번호를 다시 받지 않기 때문입니다.
 
 | 값 | 어디에 쓰이나 | 정하는 곳 |
 |---|---|---|
 | 앱 버전 (`1.6.0`) | iOS CFBundleShortVersionString, Android versionName, Windows 파일·제품 버전, 앱 정보 화면, 설치 프로그램 목록 | `client/version.env`의 `HJV_VERSION`. `scripts/set-client-version.sh`가 빌드 전에 `Cargo.toml`(Rust 코어와 압축 해제 실행기), `Cargo.lock`, `pubspec.yaml`에 적습니다. |
-| iOS·Android 빌드 번호 | iOS CFBundleVersion, Android versionCode | 빌드 시각(UTC `YYDDDHHMM`). 실행할 때마다 자동으로 커집니다. |
+| Android 번호 (`263162030`) | Android versionCode. 파일로 주는 APK와 Google Play용 AAB가 같은 값 | `client/version.env`의 `HJV_ANDROID_VERSION_CODE`. 새 버전마다 마지막으로 내보낸 번호보다 1 큰 값으로 올립니다. |
+| iOS 빌드 번호 | iOS CFBundleVersion | 빌드 시각(UTC `YYDDDHHMM`). 실행할 때마다 자동으로 커집니다. |
 | Windows 빌드 번호 | Windows 파일 버전의 네 번째 숫자(예: `1.6.0.12`) | 워크플로 실행 번호. Windows 버전 숫자는 65535까지라 시각을 쓸 수 없습니다. 실행할 때마다 자동으로 커집니다. |
 
-- 새 버전을 나눠 줄 때마다 `HJV_VERSION`을 올립니다. upstream RustDesk 버전보다 낮으면 스크립트가 실패합니다. 상대 기기가 이 버전을 비교해 기능을 켜기 때문입니다.
-- Android versionCode는 빌드 번호에 2000을 더한 값입니다(1.5.1: 262840251 → 262842251). `--split-per-abi`가 arm64 APK에 2000을 더하기 때문입니다. Play용 AAB는 이 오프셋이 붙지 않으므로 같은 값을 직접 받습니다. 그래서 같은 실행의 APK와 AAB는 versionCode가 같고, 워크플로가 이를 확인합니다. Android 잡의 Build number 단계가 같은 분(UTC)에 돈 두 실행은 versionCode가 같으므로 Play는 두 번째를 받지 않습니다. 그때는 다시 빌드합니다.
+- 새 버전을 나눠 줄 때마다 `HJV_VERSION`과 `HJV_ANDROID_VERSION_CODE`를 함께 올립니다. `HJV_VERSION`이 upstream RustDesk 버전보다 낮으면 스크립트가 실패합니다. 상대 기기가 이 버전을 비교해 기능을 켜기 때문입니다.
+- **Android 번호**: 마지막으로 내보낸 번호보다 1 큰 값입니다. 내보낸 번호란 Play Console에 올린 번들의 번호(어느 트랙이든, 게시하지 않은 임시 버전도)와, 업데이트 정책에 넣은 APK의 번호입니다. 1.9.4까지는 빌드 시각에 2000을 더한 값이었고, 그 가운데 가장 큰 것이 1.9.4의 263162029입니다. 그래서 1.9.5가 263162030이고, 그 뒤로는 버전마다 1씩 커집니다. Google Play의 상한은 2100000000입니다.
+- **번호는 내리지 않습니다.** 더 낮은 번호는 이미 앱이 있는 휴대폰에 업데이트로 가지 않아서, 그 사람은 앱을 지우고 다시 설치해야 합니다. 잘못 올린 큰 번호도 한 번 내보내면 되돌릴 수 없습니다.
+- **같은 커밋을 다시 빌드하면 Android 번호도 같습니다.** 앞 빌드를 아직 내보내지 않았으면 그대로 써도 됩니다. 앞 빌드의 번들을 Play Console에 올렸으면 그 번호는 다시 쓸 수 없으므로, 고쳐서 다시 빌드하기 전에 번호를 1 올립니다. 그 버전이 업데이트 정책이나 출시 기록 `store-releases.txt`에 이미 있으면 `HJV_VERSION`도 올립니다. 정책 도구는 같은 버전의 다른 패키지를, 출시 기록은 같은 버전의 다른 빌드를 받지 않기 때문입니다. 그래서 번들은 더 고칠 것이 없을 때 올립니다([store-release.md](store-release.md)의 "Google Play 프로덕션 출시").
+- **번호를 확인하는 곳**:
+  - 빌드하기 전에 `scripts/ci.sh client`가 앞 버전의 태그(`client-*` 가운데 `HJV_VERSION`보다 낮은 가장 새 것)에 있는 번호와 비교합니다(`scripts/android-version-code.py --since-release`). 버전만 올리고 번호를 올리지 않았거나, 번호를 한 번에 100 넘게 올렸으면 실패합니다. 태그가 없는 복제본에서는 1.9.4의 번호와만 비교하고 `skipped:` 줄을 남깁니다(엄격 모드에서는 실패).
+  - 빌드 실행의 Checks 잡이 번호의 꼴을 봅니다. Android 잡은 만든 APK의 versionCode를 읽어 이 번호와 다르면 실패합니다(확인 빌드도). AAB의 versionCode가 이 번호나 APK의 것과 다르면 번들 단계가 실패해 `-play` 아티팩트가 생기지 않습니다(아래 "Google Play 업로드").
+  - `hjv-release policy`는 앞 정책의 APK보다 번호가 높지 않은 새 버전을 정책에 넣지 않습니다.
+- 워크플로는 APK를 빌드할 때 이 번호보다 2000 작은 수를 줍니다. `--split-per-abi`가 arm64 APK에 2000을 더하기 때문입니다. AAB에는 이 값이 붙지 않으므로 번호를 그대로 줍니다.
+- iOS 빌드 번호는 빌드 시각 그대로 둡니다. `hjv-release`가 TestFlight 빌드의 90일을 이 번호에서 셉니다.
 - iOS가 허용하는 형식은 숫자 세 개(`1.6.0`)뿐입니다.
 - Windows에서 내려받는 파일 이름은 `HJViewer.exe`이고, 같은 파일을 `HJViewer-install.exe`로도 냅니다(더블클릭하면 바로 설치 화면). 설치하면 `C:\Program Files\HJViewer\HJViewer.exe`가 됩니다. 압축 해제 실행기는 파일 이름을 읽습니다. 이름이 `install.exe`로 끝나면 바로 설치하고, `-qs-`가 들어가면 일회용 지원 모드로 실행합니다. 그러니 이름을 바꿀 때는 이 둘을 피하세요.
+
+Android 번호의 확인이 멈추면:
+
+| 메시지 | 대처 |
+|---|---|
+| `must have one HJV_ANDROID_VERSION_CODE=<number> line` | `client/version.env`에 그 줄이 없거나 둘 이상입니다. 한 줄만 둡니다. |
+| `is not HJV_ANDROID_VERSION_CODE=<number>` | 숫자만 씁니다. 앞의 0, 공백, 따옴표, 같은 줄의 주석, CRLF 줄 끝은 받지 않습니다. |
+| `is not one of 2001-2100000000` | Google Play의 상한보다 크거나 너무 작은 번호입니다. |
+| `is not above N, client-<버전>'s` | 버전만 올리고 번호를 올리지 않았습니다. 마지막으로 내보낸 번호보다 1 큰 값으로 올립니다. |
+| `a number that was handed out never goes down again` | 앞 버전의 번호보다 100 넘게 큽니다. 잘못 넣은 번호로 보고 멈춥니다. |
+| `skipped: HJV_ANDROID_VERSION_CODE against the last release's` | 이 복제본에 앞 버전의 태그가 없습니다. `git fetch --tags` 뒤에 다시 돌립니다. |
+| `… carries build number A, not B` ("Write release.json and SHA256SUMS") | 만든 APK의 versionCode가 `client/version.env`의 번호가 아닙니다. "Build rustdesk" 단계가 `APK_BUILD_NUMBER`로 빌드했는지, Flutter가 arm64 APK에 더하는 수가 아직 2000인지 봅니다(바뀌었으면 `scripts/android-version-code.py`의 `ARM64`). |
+| `hjv-release policy`: `android: …의 versionCode(…)가 지금 정책에 있는 …의 versionCode(…)보다 높지 않습니다` | 번호를 올리지 않은 빌드입니다. 번호를 올려 다시 빌드합니다. |
 
 ## 서버 값 (필수)
 
@@ -522,7 +544,7 @@ gh secret list -R yonsei-projecttf/hjviewer-private   # 이름과 날짜만 보�
 |---|---|
 | `platform` | `windows`, `android`, `ios` |
 | `version` | `client/version.env`. APK의 versionName, IPA의 CFBundleShortVersionString이 다르면 잡이 실패합니다 |
-| `build` | Windows는 `<앱 버전>.<실행 번호>`(설치된 앱의 파일 버전). Android는 APK에서 읽은 versionCode, iOS는 IPA에서 읽은 CFBundleVersion입니다 |
+| `build` | Windows는 `<앱 버전>.<실행 번호>`(설치된 앱의 파일 버전). Android는 APK에서 읽은 versionCode(`client/version.env`의 번호와 다르면 잡이 실패), iOS는 IPA에서 읽은 CFBundleVersion입니다 |
 | `file`, `size`, `sha256` | 그 아티팩트의 패키지 파일. Windows는 `HJViewer.exe`, Android는 올라가는 APK, iOS는 IPA입니다 |
 | `source_sha` | 잡이 체크아웃한 공개 저장소 커밋 |
 | `run_id` | 실행 번호. 빌드 저장소가 부른 실행이면 빌드 저장소의 실행입니다 |
@@ -535,7 +557,7 @@ gh secret list -R yonsei-projecttf/hjviewer-private   # 이름과 날짜만 보�
   - 도구는 그 실행의 `build.yml`이 위 "비공개 빌드 저장소"의 모양인지도 봅니다. 도구가 모르는 입력을 넘기면 거부하므로, `check_only` 입력을 도구가 알기 전에는 `--allow-input check_only`를 함께 줍니다. 확인 빌드에는 `release.json`이 없어서, 이 입력을 허락해도 확인 빌드가 릴리스로 받아들여지지 않습니다. 1.9.2의 `testflight_run`은 도구가 압니다(`KNOWN_INPUTS`). 그 입력을 준 실행은 아무것도 빌드하지 않아 정책에 넣을 패키지가 없기 때문입니다. 그 입력이 든 `build.yml`을 보려면 1.9.2 이후 커밋의 `hjv-release`여야 합니다(옛 도구는 `--allow-input testflight_run`이 더 필요합니다).
   - **새 패키지가 든 정책 초안은 빌드한 지 7일 안에 만듭니다.** 아티팩트가 7일 뒤 지워지기 때문입니다. 더 길게 필요하면 워크플로의 `ARTIFACT_RETENTION_DAYS`를 올립니다(저장 공간을 그만큼 더 씁니다).
   - **정책에 쓰는 실행은 성공으로 끝나야 합니다.** 도구는 잡 하나가 아니라 실행 전체의 결과를 봅니다. 그래서 잡 하나만 실패해도(예: hjv-relay) 그 실행의 Windows·Android 패키지를 받지 않습니다. 1.9.2부터 빌드 실행에는 업로드 잡이 없고(TestFlight는 따로 하는 실행, Google Play는 스토어 실행), Run summary 잡은 실패해도 실행을 실패시키지 않습니다. 이때는 실행 화면의 "Re-run failed jobs"로 실패한 잡만 다시 돌려 실행을 성공으로 끝낸 뒤 초안을 만듭니다. 다시 도는 잡은 그 실행의 아티팩트를 받습니다. Bridge codegen의 `bridge-artifact`도 다른 아티팩트처럼 7일 두므로, 7일 안에 다시 돌립니다.
-  - 그래도 안 되면 같은 태그 커밋으로 새로 실행합니다. 실패한 실행이 TestFlight나 Google Play에 빌드를 하나도 올리지 않았을 때만 버전을 그대로 둡니다(그 패키지를 적은 정책은 아직 없습니다). 새 실행은 빌드 번호가 달라지므로 Play와 TestFlight에도 새 실행의 빌드를 올리고, `--play-live`와 `--ios-valid`에는 그 번호를 줍니다. 하나라도 올라갔으면 테스터가 같은 버전을 두 번 받지 않게 "앱 버전"대로 `client/version.env`의 버전을 올려 새로 빌드합니다. 판단하기 어려우면 사용자에게 묻습니다.
+  - 그래도 안 되면 같은 태그 커밋으로 새로 실행합니다. 실패한 실행이 TestFlight나 Google Play에 빌드를 하나도 올리지 않았을 때만 버전을 그대로 둡니다(그 패키지를 적은 정책은 아직 없습니다). 새 실행은 iOS 빌드 번호가 달라지고 Android 번호는 같습니다. Play와 TestFlight에도 새 실행의 빌드를 올리고, `--ios-valid`에는 그 새 번호를 줍니다. 하나라도 올라갔으면 테스터가 같은 버전을 두 번 받지 않게 "앱 버전"대로 `client/version.env`의 버전과 Android 번호를 올려 새로 빌드합니다. 판단하기 어려우면 사용자에게 묻습니다.
 - **나눠 줄 수 없는 빌드에는 `release.json`이 없습니다.** 확인 빌드(`check_only`), 디버그 서명 APK(키스토어 시크릿이 없을 때), 서명 없는 IPA입니다. 확인 빌드는 출시에 필요한 공개키 없이도 만들어지고, 디버그 서명 APK는 사용자의 앱 위에 설치되지 않고, 서명 없는 IPA는 어디에도 설치되지 않습니다. `hjv-release`는 `release.json`이 없는 폴더를 릴리스로 받지 않습니다. 단계 자체는 이런 빌드에서도 돌아 같은 검사를 하고 `SHA256SUMS`를 만들며, 실행 요약에 "Not for release"와 그 이유를 적습니다.
 - Google Play용 AAB 아티팩트에는 `release.json`을 넣지 않습니다. 같은 Android 빌드이고, 도구는 한 실행에서 Android 패키지를 하나만 받습니다.
 - 이 저장소에서 직접 돌린 실행의 `release.json`은 `workflow`가 `client-build.yml`이라 도구가 받지 않습니다.
@@ -799,28 +821,28 @@ gh secret set IOS_TEAM_ID -R yonsei-projecttf/hjviewer-private --body ABCDE12345
 
 ## 스토어 실행 (`store-release.yml`, 1.9.1부터)
 
-App Store와 Google Play에 닿는 일(Play 업로드, App Store 버전 준비·심사 제출·출시, 상태 확인)은 빌드 실행이 아니라 **스토어 실행**이 합니다. 비공개 `store.yml`이 이 저장소의 `.github/workflows/store-release.yml`을 고정 SHA로 부르고, 잡은 Linux에서 API만 부릅니다. 스토어 키와 심사 정보는 environment `store`에 있고 Google Play·App Store 잡만 받습니다. 출시 기록 `store-releases.txt`(비공개 저장소)에 스토어에 나간 것을 적고, 빌드 실행의 Android·iOS 잡이 첫 단계에서 그 기록을 읽습니다. 입력, 순서, 실패와 대처, 한 번 할 일은 [store-release.md](store-release.md)에 있습니다.
+App Store와 Google Play에 닿는 일(Play 업로드, App Store 버전 준비·심사 제출·출시, 상태 확인)은 빌드 실행이 아니라 **스토어 실행**이 합니다. Google Play의 프로덕션 출시만은 소유자가 Play Console에서 손으로 합니다. 비공개 `store.yml`이 이 저장소의 `.github/workflows/store-release.yml`을 고정 SHA로 부르고, 잡은 Linux에서 API만 부릅니다. 스토어 키와 심사 정보는 environment `store`에 있고 Google Play·App Store 잡만 받습니다. 출시 기록 `store-releases.txt`(비공개 저장소)에 스토어에 나간 것을 적고, 빌드 실행의 Android·iOS 잡이 첫 단계에서 그 기록을 읽습니다. 입력, 순서, 실패와 대처, 한 번 할 일은 [store-release.md](store-release.md)에 있습니다.
 
 ## Google Play 업로드
 
-Android 앱은 Google Play의 **비공개 테스트 트랙 Alpha**(API 이름 `alpha`)로 나갑니다(소유자 결정, 2026-10-26). 1.9.0은 소유자가 Play Console에서 손으로 올렸고, 1.9.1부터 스토어 실행([store-release.md](store-release.md))이 올립니다. 테스터는 참여 링크로 한 번 참여한 뒤 Play 스토어에서 설치하고, 그 뒤 업데이트는 Play가 합니다. 비공개 테스트의 출시는 Google 심사(몇 시간–7일)를 거칩니다. 내부 테스트 트랙과 승격은 쓰지 않습니다. 1.6.x 때 내부 테스트 트랙을 쓰던 기록은 아래 표에 남아 있습니다. Play 정책과 정할 것은 [distribution.md](distribution.md)의 "Android: Google Play 비공개 테스트(Alpha)"에 있습니다.
+앱은 Google Play의 **프로덕션**에 나와 있습니다(2026-12-22에 소유자가 확인). 새 버전도 소유자가 Play Console에서 프로덕션에 손으로 출시합니다. 순서는 [store-release.md](store-release.md)의 "Google Play 프로덕션 출시"에 있습니다. 스토어 실행은 비공개 테스트 트랙 Alpha(API 이름 `alpha`)에만 올립니다. 서비스 계정에 테스트 트랙의 권한만 주기 때문입니다. 어느 쪽이든 출시마다 Google의 심사를 거칩니다. 보통 몇 시간이고, 드물게 7일을 넘습니다. 내부 테스트 트랙과 승격은 쓰지 않습니다. Play 정책과 정한 것은 [distribution.md](distribution.md)의 "Android: Google Play"에 있습니다.
 
 빌드 실행(1–2)과 스토어 실행(3)이 하는 일은 다음과 같습니다.
 
-1. **AAB 빌드**: 비공개 저장소의 서명 빌드는 `play`와 상관없이, APK 아티팩트를 올린 다음 arm64 AAB를 만듭니다. 첫 업로드는 Play Console에서 직접 해야 하므로, 그때 쓸 AAB가 늘 있습니다. 아티팩트 이름은 `HJViewer-<이름>-android-aarch64-play`입니다.
+1. **AAB 빌드**: 비공개 저장소의 서명 빌드는 `play`와 상관없이, APK 아티팩트를 올린 다음 arm64 AAB를 만듭니다. 프로덕션 출시는 Play Console에서 손으로 하므로, 그때 쓸 AAB가 늘 있습니다. 아티팩트 이름은 `HJViewer-<이름>-android-aarch64-play`입니다.
    - 번들을 빌드하기 직전에 Play 전용 매니페스트(`client/play/AndroidManifest.xml`)를 넣습니다. APK는 이미 빌드된 뒤라 이 파일은 번들에만 적용됩니다(아래 "Play 번들에서 빼는 것").
    - APK를 서명한 키스토어는 작업 폴더 밖에 풀었다가 서명 직후 지우므로("Sign app APK", "Remove the APK keystore"), 번들 빌드(Gradle, 플러그인의 빌드 스크립트)가 돌 때는 없습니다. 번들을 서명할 키스토어는 번들 빌드가 끝난 뒤 2번 단계가 따로 풉니다.
    - **번들 단계가 실패하면**: APK 아티팩트는 번들 단계보다 먼저 올라가므로 어느 경우든 그대로 쓸 수 있습니다. 확인 빌드(`check_only`)에서는 Android 잡이 실패합니다(`play`를 켠 실행도 그렇게 되어 있지만, 1.9.1부터 `play=true`는 빌드 전에 거부됩니다). 그 밖의 실행에서는 Android 잡이 성공으로 끝나고, 실행 화면에 경고 "This run has no Play bundle"과 요약 한 줄이 남으며, `…-android-aarch64-play` 아티팩트가 없습니다. Play에 아무것도 올리지 않는 실행이 번들 때문에 실패로 보이지 않게 하려는 것입니다. 이 동작은 번들 단계들의 `if`·`continue-on-error` 줄과 단계 순서로 정해집니다. 그 효과는 GitHub에서 실패한 실행으로만 볼 수 있으므로, 오프라인 시험(`scripts/test_play_upload.py`의 `PlayBundleListsTest`)이 그 줄들과 순서를 지킵니다. 바꿀 때는 시험의 `BUNDLE_STEPS`와 이 문단을 같은 커밋에서 고칩니다.
 2. **서명과 검사**: 릴리스 키스토어로 jarsigner 서명을 한 번 합니다. 비밀번호는 환경 변수로만 넘깁니다. 서명을 확인한 뒤에는 키스토어 파일을 지우고 비밀번호를 환경에서 없앤 다음에 bundletool을 내려받아 돌립니다. 이어서 다음을 확인하고, 하나라도 틀리면 이 단계가 실패합니다(잡이 실패하는지는 1번과 같음). 검사에 실패한 번들은 아티팩트로 올리지 않습니다.
    - 서명자가 하나이고, 그 인증서가 키스토어의 것인지
-   - `bundletool validate`, 패키지 이름 `kr.ac.yonsei.hjviewer`, versionCode(같은 실행의 APK와 같은지), versionName(`HJV_VERSION`), minSdk 24 이상(Play 자동 보호의 요건), targetSdk 36 이상, 디버그 빌드가 아닌지
+   - `bundletool validate`, 패키지 이름 `kr.ac.yonsei.hjviewer`, versionCode(`client/version.env`의 `HJV_ANDROID_VERSION_CODE`이고 같은 실행의 APK와 같은지), versionName(`HJV_VERSION`), minSdk 24 이상(Play 자동 보호의 요건), targetSdk 36 이상, 디버그 빌드가 아닌지
    - 네이티브 라이브러리가 arm64-v8a뿐이고 16KB 페이지에 맞게 정렬되었는지
    - Rust 코어 `librustdesk.so`와 `libc++_shared.so`, Flutter의 `libflutter.so`, `libapp.so`가 들어 있는지. Rust 코어가 빠진 번들은 어느 기기에서도 시작되지 않는데, Flutter 라이브러리만으로도 위 검사는 통과하기 때문입니다.
    - Play 전용 매니페스트가 병합되었는지, 사이드로드 전용 항목(`PLAY_FORBIDDEN`)이 없는지(아래 "Play 번들에서 빼는 것")
    - Play 선언 대상 목록(`PLAY_MANIFEST`, 아래)이 그대로인지
 
    실행 요약에 versionCode, 크기, 업로드 인증서 SHA-256이 나옵니다.
-3. **업로드(스토어 실행)**: 스토어 실행의 Google Play 잡이 확인한 빌드 실행(`run_id`)의 AAB를 받아 `scripts/play-upload.py`로 Play Developer API에 올립니다. 빌드 실행에는 Play에 올리는 잡이 없습니다(1.9.1에 지움).
+3. **비공개 테스트에 올리기(스토어 실행)**: 프로덕션에 내기 전에 테스터에게 먼저 줄 때만 씁니다. 스토어 실행의 Google Play 잡이 확인한 빌드 실행(`run_id`)의 AAB를 받아 `scripts/play-upload.py`로 Play Developer API에 올립니다. 빌드 실행에는 Play에 올리는 잡이 없습니다(1.9.1에 지움).
    - 편집을 열기 전에 `applications.tracks.releases.list`(편집 없음)로 alpha와 internal의 출시 상태를 봅니다. 앞 변경이 심사 중(`IN_REVIEW`)이면 `in_review=cancel`일 때만 계속하고, 거절(`NOT_APPROVED`)이나 보내지 않은 변경(`NOT_SENT_FOR_REVIEW`)이 있으면 멈추고 Play Console에서 정리하라고 알립니다. 이 versionCode가 이미 심사 중이거나 게시됐으면 아무것도 하지 않고 성공합니다.
    - 편집 하나를 열어 번들을 올리고, alpha의 출시(completed)를 설정한 뒤 커밋합니다. 커밋은 늘 `changesInReviewBehavior`를 적습니다(`ERROR_IF_IN_REVIEW`, cancel이면 `CANCEL_IN_REVIEW_AND_SUBMIT`). 적지 않으면 Google의 기본값이 진행 중인 심사를 취소하기 때문입니다.
    - 어디서 실패하든 편집을 지우므로, 반쯤 올라간 상태가 남지 않습니다.
@@ -846,19 +868,19 @@ Android 앱은 Google Play의 **비공개 테스트 트랙 Alpha**(API 이름 `a
 
 Play 개발자 계정은 이미 있습니다. 계정에 남은 확인 요청(신원, 연락처, Android 기기 인증)이 있으면 먼저 끝냅니다.
 
-아래 표는 1.6.x 때 내부 테스트 트랙으로 처음 설정한 기록입니다. 1.9.1부터는 비공개 테스트 트랙 alpha를 쓰고(1.9.0을 소유자가 손으로 올림), 서비스 계정의 시크릿은 environment `store`에 넣습니다. 지금 할 일은 [store-release.md](store-release.md)의 "한 번 할 일"(Play Console P1–P6)입니다. 표의 단계는 모두 지금 할 수 있습니다. 4–5단계에 필요한 워크플로는 공개 저장소에 있고, 비공개 `build.yml`이 그 커밋을 가리킵니다(1.6.0과 1.6.1의 출시 실행이 번들을 만들었습니다). 2·5단계에 필요한 개인정보처리방침의 카메라·마이크 절도 privacy.md 6절 "카메라와 마이크"로 main에 있습니다(표 아래). 서비스 계정 권한은 적용에 시간이 걸릴 수 있으니 6–8단계를 일찍 하는 편이 좋습니다.
+아래 표는 1.6.x 때 내부 테스트 트랙으로 처음 설정한 기록입니다. 앱이 프로덕션에 나와 있으므로 1–5단계는 다시 하지 않습니다. 6–9단계의 서비스 계정은 스토어 실행으로 테스트 트랙에 올릴 때만 필요합니다. 그때 할 일은 [store-release.md](store-release.md)의 "한 번 할 일"이고, 시크릿은 environment `store`에 넣습니다. 서비스 계정 권한은 적용에 시간이 걸릴 수 있으니 미리 해 둡니다.
 
 | # | 어디서 | 할 일 |
 |---|---|---|
 | 1 | Play Console → 앱 만들기 | 이름 `HJViewer`, 기본 언어 **한국어(ko-KR)**, 앱, 무료, 선언 동의. 출시 노트가 ko-KR이므로 기본 언어를 한국어로 둡니다. 패키지 이름은 첫 업로드로 `kr.ac.yonsei.hjviewer`로 정해지고, 바꿀 수 없습니다. |
-| 2 | 앱 콘텐츠 | 개인정보처리방침 URL `https://github.com/yonsei-projecttf/hjviewer/blob/main/docs/privacy.md`, 광고 없음, 광고 ID 사용 안 함. 방침에는 카메라·마이크 절이 있어야 하고, 이미 있습니다(표 아래). 스토어 등록정보, 콘텐츠 등급, 타깃층, 데이터 보안은 **하지 않습니다.** 내부 테스트는 앱 설정을 마치기 전에 시작할 수 있고, 설정을 다 마친 앱은 첫 내부 출시도 심사를 받기 때문입니다. 1.6.0부터 모든 Android 빌드가 제어 전용이라 접근성 API 선언과 포그라운드 서비스 선언은 필요 없습니다([distribution.md](distribution.md)의 "Android: Google Play 비공개 테스트(Alpha)"). 두 선언이 필요한 1.5.1 이하의 번들은 Play에 올리지 않습니다. |
+| 2 | 앱 콘텐츠 | 개인정보처리방침 URL `https://github.com/yonsei-projecttf/hjviewer/blob/main/docs/privacy.md`, 광고 없음, 광고 ID 사용 안 함. 방침에는 카메라·마이크 절이 있어야 하고, 이미 있습니다(표 아래). 스토어 등록정보, 콘텐츠 등급, 타깃층, 데이터 보안은 **하지 않습니다.** 내부 테스트는 앱 설정을 마치기 전에 시작할 수 있고, 설정을 다 마친 앱은 첫 내부 출시도 심사를 받기 때문입니다. 1.6.0부터 모든 Android 빌드가 제어 전용이라 접근성 API 선언과 포그라운드 서비스 선언은 필요 없습니다([distribution.md](distribution.md)의 "Android: Google Play"). 두 선언이 필요한 1.5.1 이하의 번들은 Play에 올리지 않습니다. |
 | 3 | 테스트 및 출시 → 내부 테스트 → 테스터 | 이메일 목록을 만들어 테스터의 Google 계정을 넣습니다(최대 100명). [런북](server-runbook.md) 7-9의 관문이 끝나기 전에는 운영자의 계정만 넣고, 다른 테스터는 관문 뒤에 더합니다. 휴대폰 Play 스토어에 로그인한 계정이어야 합니다. 피드백 이메일을 적고 저장합니다. 참여 링크는 첫 출시를 게시한 뒤에 복사합니다(10단계). |
 | 4 | 터미널 | 첫 AAB를 만들어 받습니다. `gh workflow run build.yml -R yonsei-projecttf/hjviewer-private -f platforms=android`가 끝나면 `gh run download <실행 ID> -R yonsei-projecttf/hjviewer-private -n HJViewer-<버전>-<커밋 7자리>-android-aarch64-play`. 실행 요약에서 versionCode와 업로드 인증서 SHA-256을 봅니다. 최소 SDK 24 패치(0047)가 들어간 1.6.1 이후의 커밋으로 빌드합니다. 출시 빌드가 있으면 따로 빌드하지 않고 그 실행의 `-play` 아티팩트를 받습니다. 확인 빌드(`check_only`)의 `-check` AAB(`…-check-android-aarch64-play`)는 올리지 않습니다. 출시에 필요한 공개키 없이도 만들어지는 빌드이기 때문입니다. 실행 화면에 경고 "This run has no Play bundle"이 있으면 번들이 만들어지지 않은 것입니다. Android 잡의 번들 단계 로그에서 까닭을 봅니다. |
 | 5 | 내부 테스트 → 새 버전 만들기 | 먼저, 이 트랙에 게시하지 않은 버전(임시 버전)이 남아 있으면 "임시 버전 삭제"로 지웁니다. 1.6.0 번들로 만들다 오류로 멈춘 버전이 남아 있을 수 있습니다. 그런 버전이 있는 동안에는 새 버전을 만들 수 없습니다. ① 새 앱은 첫 번들을 올릴 때 Google이 만든 키로 Play 앱 서명에 저절로 등록됩니다. "앱 서명 키 변경"은 누르지 않습니다. ② 4의 AAB를 올립니다. ③ 출시 노트를 적습니다. ④ 다음을 눌러 오류 요약을 봅니다. 오류는 해결해야 하고(선언 등), 경고는 출시를 막지 않습니다. Play의 자동 보호(Automatic protection)는 최소 SDK 24를 요구합니다. 최소 SDK 22였던 1.6.0 번들은 이 오류로 막혔고, 1.6.1부터 최소 SDK가 24입니다. ⑤ 다음을 눌러 나오는 "미리보기 및 확인" 화면에서 "출시 시작"(또는 "게시")을 누릅니다. "임시보관함에 저장"에서 멈추지 않습니다. "저장"만 있으면 그 변경은 Google의 검토를 받아야 하는 것이므로 거기서 멈춥니다. ⑥ Google Play로 보호됨 → Play 스토어 보호 → Play 앱 서명 관리 → 업로드 키 인증서의 SHA-256 인증서 지문이 실행 요약의 업로드 인증서 SHA-256과 같은지 봅니다. 옛 "앱 무결성" 페이지는 "Google Play로 보호됨"으로 바뀌었습니다. 실행 요약은 콜론 없는 소문자 16진수로, Play는 콜론으로 나눈 대문자 16진수로 보여 줍니다. ⑦ 첫 출시 뒤, 이 패키지가 Android 개발자 인증에 등록됐는지 봅니다. Play Console 홈의 알림(신원 확인을 마친 계정에만 나옴)이나 "Android 개발자 인증" 페이지에서 봅니다. Google이 등록하지 않았으면 멈추고, 직접 등록하는 방법을 메인 세션과 정합니다. 같은 "Android 개발자 인증" 페이지에서 사이드로드 APK의 서명 키도 이 패키지에 등록돼 있는지 봅니다. 그 키는 키스토어, 곧 업로드 키입니다. SHA-256은 실행 요약의 업로드 인증서 SHA-256입니다. 없으면 2027년의 전 세계 시행 전에 더하는 방법을 메인 세션과 정합니다. API로는 첫 업로드를 할 수 없어서 이 단계는 직접 합니다. |
 | 6 | Google Cloud 콘솔 | 새 프로젝트를 만듭니다. 조직이 없는 개인 Google 계정의 프로젝트를 권장합니다. API 및 서비스 → 라이브러리에서 **Google Play Android Developer API**를 사용 설정합니다. IAM 및 관리자 → 서비스 계정 → 만들기(예: `play-upload`, Cloud 역할 없음) → 키 → 키 추가 → 새 키 만들기 → **JSON**으로 `key.json`을 내려받습니다. Play 계정과 Cloud 프로젝트를 연결할 필요는 없습니다. |
 | 7 | Play Console → 사용자 및 권한 | 새 사용자 초대 → 서비스 계정 이메일. 계정 권한은 모두 끕니다. 앱 권한 → HJViewer → **"앱을 테스트 트랙으로 출시"(Release apps to testing tracks)만** 켜고 초대합니다. 프로덕션에는 출시할 수 없는 권한입니다. 다만 이 권한으로 내부 앱 공유에도 올릴 수 있습니다. 내부 앱 공유의 파일은 어느 키로 서명해도 되고, 그 링크는 기본으로 누구나 내려받을 수 있습니다. 그래서 테스트 및 출시 → 설정 → 내부 앱 공유에서 내려받을 수 있는 사람을 이메일 목록으로 제한하고, JSON 키는 업로드 키처럼 지킵니다. |
 | 8 | 키 파일이 있는 PC의 터미널 | 아래 명령으로 시크릿 2개를 넣고 `key.json`을 지웁니다. |
-| 9 | 터미널 | 첫 CI 업로드는 검증만 합니다. 1.9.1부터는 스토어 실행의 `dry_run=true`입니다: `gh workflow run store.yml -R yonsei-projecttf/hjviewer-private -f platform=android -f action=upload -f version=<버전> -f build=<versionCode> -f run_id=<빌드 실행 ID> -f dry_run=true`. (1.9.0까지는 `build.yml -f play=true -f play_release=validate`였습니다.) 실행 요약(터미널에서는 표 아래의 명령)이 "validated … nothing was released"이면 됩니다. 5단계에서 손으로 올린 버전에는 이 검증 실행만 합니다. 같은 버전을 `completed`로 다시 올리면 테스터가 같은 버전을 두 번 받기 때문입니다(위 "앱 버전"). 첫 CI 업로드는 1.9.0 다음 판(1.9.1이나 1.9.2, 소유자가 정함: [store-release.md](store-release.md)의 "첫 App Store 버전만")의 스토어 실행 upload입니다(1.9.0은 소유자가 alpha에 손으로 올림). |
+| 9 | 터미널 | 첫 CI 업로드는 검증만 합니다. 1.9.1부터는 스토어 실행의 `dry_run=true`입니다: `gh workflow run store.yml -R yonsei-projecttf/hjviewer-private -f platform=android -f action=upload -f version=<버전> -f build=<versionCode> -f run_id=<빌드 실행 ID> -f dry_run=true`. (1.9.0까지는 `build.yml -f play=true -f play_release=validate`였습니다.) 실행 요약(터미널에서는 표 아래의 명령)이 "validated … nothing was released"이면 됩니다. 5단계에서 손으로 올린 버전에는 이 검증 실행만 합니다. 같은 버전을 `completed`로 다시 올리면 테스터가 같은 버전을 두 번 받기 때문입니다(위 "앱 버전"). Play에는 지금까지 손으로만 올렸고, 스토어 실행의 업로드는 아직 쓴 적이 없습니다. |
 | 10 | 내부 테스트 → 테스터 | 첫 출시가 게시된 뒤에 참여 링크를 복사해 테스터에게 보냅니다. 런북 7-9의 관문 전에는 운영자만 씁니다. 다른 테스터에게는 관문 뒤에 보냅니다. Google의 한국어 도움말은 "공유 가능한 링크 복사"라고 하고, 콘솔에는 "웹에서 참여"로도 나옵니다. 첫 출시 뒤 링크가 동작하기까지 몇 시간 걸릴 수 있습니다. 테스터는 링크에서 참여한 뒤 Play 스토어에서 설치합니다. 앱을 처음 올린 뒤 최대 48시간 동안은 테스터에게 임시 앱 이름과 스토어 등록정보가 보일 수 있습니다. 사이드로드한 HJViewer가 있으면 먼저 지웁니다. 서명이 달라서 Play 앱이 그 위에 설치되지 않기 때문입니다. 이때 그 휴대폰의 로컬 설정, 기기 ID, 최근 접속 목록이 지워집니다. |
 
 **개인정보처리방침의 카메라·마이크 절**: 번들은 `RECORD_AUDIO` 권한을 요청합니다(1.9.0까지는 `CAMERA`도). 이런 번들은 방침 URL이 없으면 내부 트랙에서도 거절된다는 보고가 있고, 방침은 그 권한을 어디에 쓰는지 말해야 합니다. 그래서 2단계(URL 등록)와 5단계(첫 업로드)에는 [privacy.md](privacy.md)에 이 절이 있어야 합니다. 이 절은 공개 저장소 main의 privacy.md 6절 "카메라와 마이크"입니다. 절에는 다음 내용이 있어야 하고, 6절에 둘 다 있습니다.
@@ -950,9 +972,9 @@ Play Console의 권한·포그라운드 서비스·접근성 선언 안내는 �
 | 그 밖의 403 | 스크립트는 까닭을 추측하지 않고 "See Google's message above."만 알려 줍니다. Google의 메시지를 읽습니다. |
 | `has not been used in project` | 키를 만든 Cloud 프로젝트에서 Google Play Android Developer API를 사용 설정합니다. |
 | `invalid_grant` | 키가 지워졌거나 다른 키입니다. 새 JSON 키를 만들고 시크릿 2개를 다시 넣습니다. |
-| `already been used` (versionCode) | 같은 versionCode의 다른 번들이 먼저 올라갔습니다. 다시 빌드합니다. |
-| `Play already serves versionCode N on alpha; this run's bundle (M) is older` | 더 새 빌드가 이미 트랙에 있습니다. 옛 실행의 잡을 다시 돌렸거나, 두 실행의 잡이 거꾸로 끝난 경우입니다. 아무것도 올리지 않았습니다. 이 빌드가 꼭 필요하면 새로 빌드합니다. |
-| `doesn't allow any existing users to upgrade`, `shadowed`, `higher version codes` | Play가 거절했습니다. 이 트랙이나 다른 트랙에 더 높은 versionCode가 있어서 이 번들을 받을 테스터가 없습니다. 새로 빌드합니다. |
+| `already been used` (versionCode) | 같은 versionCode의 다른 번들이 먼저 올라갔습니다. 같은 소스를 다시 빌드해도 번호가 같습니다. `client/version.env`의 `HJV_VERSION`과 `HJV_ANDROID_VERSION_CODE`를 올려 빌드합니다(위 "앱 버전"). |
+| `Play already serves versionCode N on alpha; this run's bundle (M) is older` | 더 새 빌드가 이미 트랙에 있습니다. 옛 실행의 잡을 다시 돌렸거나, 두 실행의 잡이 거꾸로 끝난 경우입니다. 아무것도 올리지 않았습니다. 이 빌드가 꼭 필요하면 버전과 Android 번호를 올려 새로 빌드합니다. |
+| `doesn't allow any existing users to upgrade`, `shadowed`, `higher version codes` | Play가 거절했습니다. 이 트랙이나 다른 트랙에 더 높은 versionCode가 있어서 이 번들을 받을 테스터가 없습니다. 버전과 Android 번호를 올려 새로 빌드합니다. |
 | `did not answer the commit properly` | 커밋의 응답을 받지 못했습니다. 출시가 됐을 수도 있고 안 됐을 수도 있습니다. 같은 upload를 다시 실행합니다. 이미 됐으면 "is there already"나 "already released; nothing to do"로 끝나고, 아니면 다시 올립니다. |
 | `draft app` | 첫 출시를 Play Console에서 끝냅니다(HJViewer는 1.9.0으로 끝냈음). |
 | 다른 키로 서명 | 업로드 키로 서명했는지 봅니다. 업로드 키를 잃었거나 바꿔야 하면 재설정을 요청합니다. 새 업로드 키를 만들고 그 인증서를 PEM으로 내보낸 뒤(`keytool -export -rfc -keystore <새 키스토어> -alias <별칭> -file upload_certificate.pem`), Google Play로 보호됨 → Play 스토어 보호 → Play 앱 서명 관리 → 업로드 키 인증서에서 "업로드 키 재설정 요청"을 누르고 그 파일을 올립니다. 재설정은 Google이 하고, 바로 되지 않습니다. |
@@ -964,7 +986,8 @@ Android 잡의 번들 단계가 내는 메시지는 다음과 같습니다.
 
 | 메시지 | 대처 |
 |---|---|
-| 경고 `This run has no Play bundle` | 번들 단계가 실패했습니다(확인 빌드가 아닌 실행). 스토어 실행이 올릴 `-play` 아티팩트가 없습니다. 이 실행의 APK는 그대로 씁니다. "Build Play bundle"과 "Sign and check Play bundle"의 로그에서 까닭을 보고 고칩니다. `play`를 켠 실행과 확인 빌드에서는 같은 문제로 Android 잡이 실패합니다. |
+| 경고 `This run has no Play bundle` | 번들 단계가 실패했습니다(확인 빌드가 아닌 실행). Google Play에 올릴 `-play` 아티팩트가 없습니다. 이 실행의 APK는 그대로 씁니다. "Build Play bundle"과 "Sign and check Play bundle"의 로그에서 까닭을 보고 고칩니다. `play`를 켠 실행과 확인 빌드에서는 같은 문제로 Android 잡이 실패합니다. |
+| `versionCode is A, expected B` | 번들의 versionCode가 `client/version.env`의 번호가 아닙니다. "Build Play bundle"이 `--build-number`에 `HJV_ANDROID_VERSION_CODE`를 주는지 봅니다. |
 | `the bundle has '…', which only the side-loaded APK may have` | 사이드로드 전용 항목이 번들에 들어 있습니다. `client/play/AndroidManifest.xml`이 그 항목을 정확한 이름으로 빼는지 봅니다. `PLAY_MANIFEST`에 넣어서 통과시키지 않습니다. |
 | `the bundle was built without the Play manifest overlay` | 번들에 Play 전용 매니페스트의 표지가 없습니다. "Build Play bundle"이 그 파일을 복사했는지, Gradle이 `src/release/AndroidManifest.xml`을 병합했는지 봅니다. |
 | `the bundle's permissions, foreground service types or accessibility services changed` | 위 "Play 선언 대상"대로 합니다. |
@@ -973,11 +996,12 @@ Android 잡의 번들 단계가 내는 메시지는 다음과 같습니다.
 
 ### 출시된 versionCode 확인
 
-최소 버전 정책은 Play 트랙에 어떤 versionCode가 출시됐는지 확인한 뒤에만 Play 쪽 값을 올립니다(`hjv-release policy --play-live <versionCode>`). 확인하는 곳은 두 가지입니다.
+최소 버전 정책의 Play 쪽 값은 그 버전이 Google Play의 **프로덕션**에 나온 것을 본 뒤에만 올립니다(`hjv-release policy --play-live <versionCode>`). 정책의 Play 항목 하나가 Play에서 받은 앱을 모두 판정하기 때문입니다. 테스터만 받은 버전으로 올리면 다른 사람은 Play에 아직 없는 업데이트를 안내받고, 최소 버전까지 올리면 막힙니다.
 
-- **스토어 실행의 status**(근거): `gh workflow run store.yml -R yonsei-projecttf/hjviewer-private -f platform=android -f action=status -f build=<versionCode>`. 편집 없이 `applications.tracks.releases.list`로 alpha와 internal의 출시를 읽고, 실행 요약에 "Google Play alpha: versionCode N PUBLISHED" 같은 한 줄을, 아티팩트에 JSON을 남깁니다. Google 심사가 끝나 `PUBLISHED`가 된 뒤에만 `--play-live`를 씁니다.
+- **Play Console**(근거): 소유자가 테스트 및 출시 → 최신 버전 및 번들에서 그 버전의 트랙이 프로덕션인지 봅니다. 100%로 낸 것이어야 하고, 심사 중이면 아직 나온 것이 아닙니다.
+- 출시 기록 `store-releases.txt`의 `play <버전> <versionCode> upload production …` 줄. 소유자가 본 버전, 번호, 날짜로 손으로 더합니다([store-release.md](store-release.md)의 "출시 기록"). `upload alpha …` 줄은 비공개 테스트에 올렸다는 뜻이고, 스토어 실행이 더합니다.
+- **스토어 실행의 status**: `gh workflow run store.yml -R yonsei-projecttf/hjviewer-private -f platform=android -f action=status -f build=<versionCode>`. 편집 없이 `applications.tracks.releases.list`로 alpha와 internal의 출시만 읽으므로, 프로덕션의 근거가 되지 않습니다. 비공개 테스트에 올린 번들의 심사가 끝났는지 볼 때 씁니다. 실행 요약에 "Google Play alpha: versionCode N PUBLISHED" 같은 한 줄을, 아티팩트에 JSON을 남깁니다.
 - 업로드한 실행의 요약 "Uploaded kr.ac.yonsei.hjviewer versionCode N to Google Play alpha (completed)"는 Play가 커밋을 받아들였다는 뜻일 뿐입니다. 그 뒤 Google 심사가 있습니다.
-- 출시 기록 `store-releases.txt`의 `play <버전> <versionCode> upload alpha …` 줄. 업로드가 커밋된 뒤 스토어 실행이 더합니다.
 
 upload를 다시 실행하는 것은 상태 확인으로 쓰지 않습니다. 트랙에서 그 번들이 빠져 있고 더 새 번들도 없으면, 그 번들을 다시 출시하기 때문입니다.
 
@@ -1095,6 +1119,7 @@ Windows 출시 빌드의 서명은 GitHub 밖의 Azure 요금입니다. Artifact
   - 같은 커밋의 두 번째 실행에서 Bridge codegen이 생성 단계를 건너뛰고 같은 여섯 파일을 올리는지.
   - TestFlight 업로드 실행 전체: `store-record.py check-run --store appstore`, 다른 실행의 IPA 받기(`download-artifact`의 `run-id`), IPA 안 프로파일의 판정, altool 업로드.
   - Windows Git Bash에서 `package-notices.sh`가 python3를 한 번 부르는 새 방식. `THIRD_PARTY_NOTICES.txt`를 앞 실행의 것과 비교하고 단계의 시간을 봅니다(개발 PC에서는 클라이언트·서버·hjv-relay의 출력이 이전과 바이트까지 같았습니다).
+- **Android 번호**: `client/version.env`의 번호로 만드는 첫 빌드는 1.9.5입니다. APK와 AAB의 versionCode가 그 번호인지는 Android 잡이 봅니다. 개발 PC에서는 그 단계들의 스크립트를 맞는 값과 틀린 값으로 돌려 보았습니다.
 - **Google Play 경로**: 스토어 실행의 Play 업로드(`dry_run`의 validate, completed)와 status, alpha 출시의 심사 시간, Google Play 잡만 다시 실행하기. 개발 PC에서는 가짜 Play API로 업로드 스크립트를 시험했습니다.
 - **스토어 실행 전체**: environment `store`의 시크릿이 이름으로 넘긴 재사용 워크플로 잡에 오는지, `job.workflow_repository`·`job.workflow_sha` 체크아웃, 다른 실행의 아티팩트 받기, App Store Connect의 prepare·submit·release(처음은 1.9.1). 개발 PC에서는 가짜 서버로 스크립트를, 오프라인 시험으로 워크플로의 규칙을 시험했습니다([store-release.md](store-release.md)).
 - **의존성 변경**: 모든 빌드가 `--locked`이므로, 패치가 의존성을 바꾸면 `Cargo.lock`도 패치에 포함해야 합니다.

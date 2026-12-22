@@ -2,7 +2,7 @@
 
 2026-10-10에 Apple과 Google의 공식 문서, 그리고 이 앱의 실제 빌드 결과물을 확인해서 정리했습니다. Google Play 부분은 2026-10-12에 다시 확인했습니다. 1.6.0의 계정 기능과 아이폰 사용자 추가 절차는 2026-10-13에, 최소 버전과 업데이트는 2026-10-14에 더했습니다.
 
-**현재 배포 기준(2026-11-11)**: Windows·Android는 최신 **1.9.3**, 최소 **1.9.0**이고, iOS는 정책에서 최소·최신 **1.9.0**입니다. 운영 정책은 `e1-s8`(2026-11-11 09:33 KST)이고, 서버는 같은 날 09:21(KST)에 넣은 묶음 `server-2026.11.11`이며, hbbs의 최소 컨트롤러는 1.9.0입니다. 설치된 Windows PC는 2026-11-13 07:28(KST)에 PC마다 0~2일의 차례와 하루 안의 퍼짐을 더한 때부터, 연결이 하나도 없을 때 1.9.3을 무인 설치합니다. iOS의 1.9.3은 TestFlight에 있고(빌드 263142133), App Store에는 1.9.3으로 다시 낼 제출이 등록되지 않은 앱 요청의 결과를 기다립니다. Google Play의 비공개 테스트 트랙 Alpha에는 1.9.3(versionCode 263144123)이 Google의 심사 중입니다. 정책의 iOS 항목은 App Store에 출시된 뒤에 올립니다. 새 설치·재설치에는 Windows·Android 1.9.3, iOS 1.9.0 이상을 사용하며, 아래 1.5.1→1.6.0 절은 기능 도입 당시의 이력입니다.
+**현재 배포 기준(2026-11-11)**: Windows·Android는 최신 **1.9.3**, 최소 **1.9.0**이고, iOS는 정책에서 최소·최신 **1.9.0**입니다. 운영 정책은 `e1-s8`(2026-11-11 09:33 KST)이고, 서버는 같은 날 09:21(KST)에 넣은 묶음 `server-2026.11.11`이며, hbbs의 최소 컨트롤러는 1.9.0입니다. 설치된 Windows PC는 2026-11-13 07:28(KST)에 PC마다 0~2일의 차례와 하루 안의 퍼짐을 더한 때부터, 연결이 하나도 없을 때 1.9.3을 무인 설치합니다. iOS의 1.9.3은 TestFlight에 있고(빌드 263142133), App Store에는 1.9.3으로 다시 낼 제출이 등록되지 않은 앱 요청의 결과를 기다립니다. Google Play에서는 앱이 프로덕션에 나와 있습니다(2026-12-22에 소유자가 확인. 나가 있는 버전은 아직 적지 않음). 정책의 iOS 항목은 App Store에 출시된 뒤에 올립니다. 새 설치·재설치에는 Windows·Android 1.9.3, iOS 1.9.0 이상을 사용하며, 아래 1.5.1→1.6.0 절은 기능 도입 당시의 이력입니다.
 
 - 새 배포는 [운영자: 새 버전을 낼 때](#운영자-새-버전을-낼-때)를 따릅니다.
 - 1.6.0부터는 새 버전을 [1.6.0부터의 업데이트](#160부터의-업데이트)대로 받습니다.
@@ -25,7 +25,7 @@ Apple의 App Review Guidelines 서문은 **가족이나 지인만 쓰는 앱이�
 | Android | 릴리스 서명 APK를 직접 설치(사이드로드) | 없음 | 업로드 키스토어 하나. 1.6.0부터 새 버전은 앱이 받아 설치 화면을 엶 |
 | iOS | TestFlight **내부** 테스트 | 없음 (App Store Connect 사용자 최대 100명, 빌드는 90일 뒤 만료) | Apple Developer Program, App Store Connect API 키, 앱 레코드, App Store 프로파일 ([ci.md](ci.md)의 "TestFlight 업로드"). 새 버전은 TestFlight 앱이 설치함 |
 | iOS(대안) | **Ad Hoc** 서명 IPA를 등록된 iPhone에 설치 | 없음 | Apple Developer Program, 사용자 iPhone UDID 등록. 앱 안에서 업데이트할 수 없어 새 버전마다 관리자가 새 IPA를 줌 |
-| Android(대안) | Google Play **비공개** 테스트(트랙 Alpha, 1.9.0부터) | 출시마다 Google 심사(몇 시간–7일). Play 스토어에서 설치하고 자동 업데이트 | Play 개발자 계정(있음), 첫 출시(1.9.0, 소유자가 손으로), 서비스 계정. 1.9.1부터 스토어 실행이 올림([store-release.md](store-release.md). 1.9.3은 스토어 실행의 설정 전이라 소유자가 손으로 올림). 1.6.x 때는 내부 테스트 트랙을 설정했음([ci.md](ci.md)의 "Google Play 업로드") |
+| Android(대안) | Google Play **프로덕션** | 출시마다 Google 심사(보통 몇 시간, 드물게 7일 넘게). Play 스토어에서 설치하고 자동 업데이트 | Play 개발자 계정(있음). 버전마다 소유자가 Play Console에서 손으로 출시([store-release.md](store-release.md)의 "Google Play 프로덕션 출시") |
 
 실제 서버 값으로 만든 앱은 공개 아티팩트로 올리지 않습니다. 그래서 서명 빌드는 **비공개 빌드 저장소** `yonsei-projecttf/hjviewer-private`의 CI에서 합니다([deploy.md](deploy.md)의 "소규모 비공개 운영"). 이 워크플로는 iOS 서명과 Google Play용 AAB를 비공개 저장소에서만 만듭니다.
 
@@ -44,11 +44,10 @@ Apple의 App Review Guidelines 서문은 **가족이나 지인만 쓰는 앱이�
 - `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`: 만드는 방법은 [ci.md](ci.md)에 있습니다. 같은 키로 서명해야 앱 위에 업데이트를 설치할 수 있으므로, **키스토어를 잃어버리면 안 됩니다.** 1.6.0의 앱 안 설치도 받은 APK의 서명 인증서가 설치된 앱과 같은지 봅니다.
 - 사용자는 Android 설정에서 "출처를 알 수 없는 앱 설치"를 허용해야 합니다. 1.6.0부터 앱 안에서 업데이트하려면 HJViewer에도 허용합니다([아래](#android-파일apk로-설치한-앱)).
 
-**Android (Google Play 비공개 테스트 Alpha, 대안)**
-- `PLAY_SA_EMAIL`, `PLAY_SA_PRIVATE_KEY`: Google Cloud 서비스 계정 JSON 키의 두 값. 비공개 빌드 저장소의 environment `store`에 넣습니다. 만드는 방법은 [ci.md](ci.md)의 "Google Play 업로드", 넣는 명령은 [store-release.md](store-release.md)에 있습니다.
-- 위 Android 키스토어가 Play의 업로드 키가 됩니다. 새 시크릿은 이 두 개뿐입니다.
-- 테스터의 Google 계정 이메일. 휴대폰 Play 스토어에 로그인한 계정이어야 합니다.
-- 앱 서명 키를 기본값(Google 생성)으로 두면 Play 앱과 사이드로드 앱은 서명이 달라 서로 업데이트하지 못합니다. Play로 옮기는 휴대폰은 사이드로드 앱을 먼저 지웁니다.
+**Android (Google Play, 대안)**
+- 위 Android 키스토어가 Play의 업로드 키입니다. 프로덕션 출시는 소유자가 손으로 하므로 새 시크릿이 없습니다.
+- 스토어 실행으로 비공개 테스트 트랙 Alpha에 올릴 때만: `PLAY_SA_EMAIL`, `PLAY_SA_PRIVATE_KEY`(Google Cloud 서비스 계정 JSON 키의 두 값). 비공개 빌드 저장소의 environment `store`에 넣습니다. 만드는 방법은 [ci.md](ci.md)의 "Google Play 업로드", 넣는 명령은 [store-release.md](store-release.md)에 있습니다. 테스터의 Google 계정 이메일도 필요합니다(휴대폰 Play 스토어에 로그인한 계정).
+- Play 앱은 Google이 만든 키로, 사이드로드 앱은 우리 키로 서명되어 서로 업데이트하지 못합니다. Play로 옮기는 휴대폰은 사이드로드 앱을 먼저 지웁니다.
 
 **iOS (TestFlight 내부 테스트)**
 - 서명과 업로드에 필요한 시크릿은 [ci.md](ci.md)의 "서명 시크릿"과 "TestFlight 업로드"에 있습니다. 사람을 더하는 방법은 아래 "아이폰 사용자 추가"에 있습니다.
@@ -281,7 +280,7 @@ HJViewer 1.8.0이 나왔습니다. <날짜>부터 HJViewer 서버는 연세대�
 
 ### 사용자에게 보내는 안내 (1.9.0)
 
-1.9.0을 나눠 줄 때 보내는 메시지의 예입니다. `<…>`를 채웁니다. 지원 코드와 지원 링크는 서버에 1.9.0의 hjv-api를 넣은 뒤에만 쓸 수 있으므로([server-runbook.md](server-runbook.md) 9-9), 그 줄은 서버를 바꾼 뒤에 넣습니다. Play 스토어 말은 넣지 않습니다. 1.9.0의 Play 빌드는 비공개 테스트 트랙 Alpha의 테스터에게만 있고(소유자가 손으로 올림), 그 앱은 Play가 업데이트합니다. 1.9.1부터는 스토어 실행이 Alpha에 올립니다([store-release.md](store-release.md)). 앱 안에서 새 버전을 받는 것은 로그인한 앱뿐이고, 저절로 올라가는 것은 그 PC에서 로그인해 둔 설치 PC뿐입니다([1.6.0부터의 업데이트](#160부터의-업데이트)).
+1.9.0을 나눠 줄 때 보내는 메시지의 예입니다. `<…>`를 채웁니다. 지원 코드와 지원 링크는 서버에 1.9.0의 hjv-api를 넣은 뒤에만 쓸 수 있으므로([server-runbook.md](server-runbook.md) 9-9), 그 줄은 서버를 바꾼 뒤에 넣습니다. Play 스토어 말은 넣지 않았습니다. 그때는 Play 빌드가 비공개 테스트의 테스터에게만 있었기 때문입니다. 앱이 프로덕션에 나온 뒤의 안내에는 "Play 스토어에서 설치한 Android는 Play 스토어에서 업데이트합니다." 줄을 넣습니다. 앱 안에서 새 버전을 받는 것은 로그인한 앱뿐이고, 저절로 올라가는 것은 그 PC에서 로그인해 둔 설치 PC뿐입니다([1.6.0부터의 업데이트](#160부터의-업데이트)).
 
 ```text
 HJViewer 1.9.0이 나왔습니다. <날짜>부터는 1.9.0이어야 연결할 수 있습니다.
@@ -976,11 +975,11 @@ TestFlight 빌드는 올린 지 90일이 지나면 실행되지 않습니다. 1.
 
 정책 만들기, 서명, 서버에 넣기의 명령은 [tools/hjv-release/README.md](../tools/hjv-release/README.md)와 [server-runbook.md](server-runbook.md)에 있습니다. 순서만 적습니다.
 
-1. `client/version.env`를 올립니다. 버전마다 빌드는 하나이고, 새 빌드에는 늘 더 높은 버전을 줍니다. `client/update-keys.env`의 `HJV_POLICY_FLOOR`를 서버에 지금 있는 정책의 위치로 바꿉니다(`hjv-release floor --live <서버에서 받은 정책 파일>`). push하고, 비공개 빌드 저장소에서 Windows·Android·iOS를 한 실행으로 함께 빌드합니다(`gh workflow run build.yml -R yonsei-projecttf/hjviewer-private`, `platforms`의 기본값 `all`). 이 빌드 실행은 아무것도 나눠 주지 않습니다. 나눠 주는 일(정책, TestFlight 내부 배포, 스토어 실행)만 소유자의 Windows 확인을 기다립니다(2026-10-27 사용자 결정).
+1. `client/version.env`의 `HJV_VERSION`과 `HJV_ANDROID_VERSION_CODE`(Android 번호)를 함께 올립니다([ci.md](ci.md)의 "앱 버전"). 버전마다 빌드는 하나이고, 새 빌드에는 늘 더 높은 버전과 번호를 줍니다. `client/update-keys.env`의 `HJV_POLICY_FLOOR`를 서버에 지금 있는 정책의 위치로 바꿉니다(`hjv-release floor --live <서버에서 받은 정책 파일>`). push하고, 비공개 빌드 저장소에서 Windows·Android·iOS를 한 실행으로 함께 빌드합니다(`gh workflow run build.yml -R yonsei-projecttf/hjviewer-private`, `platforms`의 기본값 `all`). 이 빌드 실행은 아무것도 나눠 주지 않습니다. 나눠 주는 일(정책, TestFlight 내부 배포, 스토어 실행)만 소유자의 Windows 확인을 기다립니다(2026-10-27 사용자 결정).
    - 소유자가 그 실행의 Windows 설치본을 Windows에서 확인합니다(Windows 게이트. 그 실행의 Windows 설치 시험 단계도 성공이어야 함). 같은 실행의 APK도 이때 확인할 수 있습니다.
    - 게이트를 통과하면 그 실행의 IPA를 TestFlight에 올립니다: `gh workflow run build.yml -R yonsei-projecttf/hjviewer-private -f platforms=ios -f testflight=true -f testflight_run=<빌드 실행 ID>`. 이 실행은 빌드하지 않고, 빌드 실행이 성공했는지(Dart 테스트 포함), 같은 커밋인지, IPA가 남아 있는지(7일) 본 뒤 올립니다([ci.md](ci.md)의 "실행").
-   - 게이트를 통과하지 못하면 아무것도 나눠 주지 않습니다. 고친 빌드는 더 높은 버전으로 다시 세 플랫폼을 빌드합니다.
-2. 산출물을 7일 안에 `build/release-<버전>/`에 받습니다(산출물이 7일 뒤 지워짐). 빌드한 커밋(`release.json`의 소스 커밋)에 공개 저장소 태그 `client-<버전>`을 만들고, 태그 메모에 `release.json`의 패키지마다 SHA-256을 적습니다. 3번의 출처 확인이 이 태그를 읽습니다. TestFlight에서 빌드가 VALID이고 내부 그룹에 배포됐는지 봅니다. Play를 쓰면 Play 업로드 실행 요약의 versionCode와 "internal (completed)"를 봅니다.
+   - 게이트를 통과하지 못하면 아무것도 나눠 주지 않습니다. 고친 빌드는 더 높은 버전과 번호로 다시 세 플랫폼을 빌드합니다.
+2. 산출물을 7일 안에 `build/release-<버전>/`에 받습니다(산출물이 7일 뒤 지워짐). 빌드한 커밋(`release.json`의 소스 커밋)에 공개 저장소 태그 `client-<버전>`을 만들고, 태그 메모에 `release.json`의 패키지마다 SHA-256을 적습니다. 3번의 출처 확인이 이 태그를 읽습니다. TestFlight에서 빌드가 VALID이고 내부 그룹에 배포됐는지 봅니다. Google Play에는 이 태그를 만든 뒤에 소유자가 그 빌드의 AAB를 프로덕션에 출시합니다([store-release.md](store-release.md)의 "Google Play 프로덕션 출시").
 3. `hjv-release policy`로 정책 초안을 만듭니다. 도구가 패키지의 출처(그 빌드 실행, 그리고 그 커밋이 태그 `client-<버전>`의 커밋인지)를 확인합니다. 태그가 없으면 초안을 만들지 않습니다. 새 Windows 버전의 무인 설치는 기본으로 초안을 만든 때부터 2일 뒤입니다(게시가 늦어지면 그만큼 짧아지므로, 늦어지면 초안을 다시 만듭니다). `publish-dir`가 서버로 보낼 디렉터리를 모읍니다. 1.9.0부터 앱은 정책의 연락처(`--contact`)를 "HJViewer 관리자: <연락처>"로 업데이트 화면, 정보, PC의 수락 창과 P2·P3에 보이므로, `--contact`에는 관리자 연락처 자체만 씁니다. 그 값은 저장소와 앱에 두지 않고 정책에만 둡니다.
 4. **사용자가** 서명 키로 `build/signer/hjv-release sign`을 해 서명합니다(키 비밀번호 입력. 루트 키가 필요한 정책은 깨끗한 컴퓨터에서, 도구 README 3장 5-0). 그 도구는 `tools/hjv-release`를 바꾼 push 뒤마다 먼저 `scripts/build-signer.sh`로 push한 main에서 다시 빌드하고, `sign`이 맨 처음 보여 주는 커밋이 push한 main의 커밋인지 봅니다([ci.md](ci.md)의 "서명하는 hjv-release"). CI 폴더의 `build/ci/target-hjv-release`의 것은 서명에 쓰지 않습니다. 도구가 보여 주는 새 패키지의 SHA-256을 빌드 실행 요약의 값과 눈으로 대조합니다. `hjv-release verify`로 확인합니다. 에이전트는 서명하지 않습니다.
 5. 비공개 빌드 저장소에 비공개 Release를 만듭니다(보관용).
@@ -991,7 +990,7 @@ TestFlight 빌드는 올린 지 90일이 지나면 실행되지 않습니다. 1.
 10. 주 1회 `hjv-release check --live <서버에서 받은 정책 파일>`을 돌립니다. 문 2가 열려 있는 동안은 `--door2 ~/hjviewer-secrets/door2/door2.conf`도 줍니다. TestFlight 빌드가 75일을 넘었는지, 문 2가 곧 닫히는지, 서버의 정책이 보관한 정책과 같은지 알려 줍니다. 서버의 정책이 운영자가 서명해 보관한 파일이 아니면 서명 키를 도난당했다는 첫 신호입니다.
 
 - 서명한 정책 파일은 도구의 보관 폴더(`~/hjviewer-policy-archive`)에 쌓입니다. 서명할 때마다 그 폴더를 서명 키의 오프라인 매체에 복사합니다. 보관 폴더와 그 사본을 잃으면 도구가 지난 세대와 옛 빌드의 키를 알 수 없게 됩니다(되살리는 절차는 도구 README).
-- Play를 쓰는 동안에는 정책에 `android_play` 항목을 꼭 둡니다. Play 내부 트랙에 그 버전이 출시된 것을 확인한 뒤에만 올립니다(`--play-live`). 항목이 없으면 Play 설치본은 앱 안 안내 없이, 파일 설치본(`android`)의 최소 버전으로 PC와 서버에서 거절됩니다.
+- 정책의 `android_play` 항목은 그 버전이 Google Play의 프로덕션에 나온 것을 본 뒤에만 넣고 올립니다(`--play-live`). 항목이 없는 동안 Play 설치본은 앱 안 안내 없이, 파일 설치본(`android`)의 최소 버전으로 PC와 서버에서 거절됩니다. 그래서 이 항목이 없는 정책에서는 `android`의 최소 버전을 올리지 않습니다.
 - App Store로도 나눠 주기 시작하면 정책의 `ios` 항목은 App Store에 출시된 버전으로만 올립니다(위 "iPhone"의 운영자 줄, 런북 8-2). 그 버전이 App Store에 나오기 전에는 TestFlight 설치본도 TestFlight 앱에서 직접 업데이트하게 둡니다.
 - 업데이트 경로가 오래 멈췄으면(hjv-api 장애, 패키지 없음) 막힌 Windows 실행본과 Android 사용자는 새 버전을 받을 길이 없습니다. 먼저 고칩니다. 오래 걸리면 루트 키로 최소 버전을 잠시 낮추고, 고친 뒤 서명 키로 다시 올립니다.
 - 키를 잃거나 도난당했을 때의 절차와 루트 키를 여는 깨끗한 컴퓨터는 [tools/hjv-release/README.md](../tools/hjv-release/README.md)의 비상 절차에 있습니다.
@@ -1007,7 +1006,7 @@ TestFlight 빌드는 올린 지 90일이 지나면 실행되지 않습니다. 1.
 - **Xcode와 최소 iOS 버전**: 2026-04-28부터 Xcode 26과 iOS 26 SDK, 2026-09-09부터 최소 iOS 13이 필요합니다. 지금 빌드는 둘 다 만족합니다. 2027년 4월부터는 iOS 27 SDK와 최소 iOS 15가 필요합니다. iOS 27 SDK로 만든 앱은 UIScene 수명 주기가 없으면 실행되지 않으므로, 그 전에 Flutter를 3.38 이상으로 올려야 합니다.
 - **Android 스토어 형식**: Play에는 업로드 키로 서명한 AAB를 올립니다. 비공개 저장소의 서명 빌드는 APK와 함께 arm64 AAB(`flutter build appbundle --target-platform android-arm64`)를 만들어 jarsigner로 서명하고 검사합니다([ci.md](ci.md)의 "Google Play 업로드"). `--target-platform`이 없으면 `librustdesk.so`가 없는 32비트 ARM·x86_64용 Flutter까지 들어가, Play가 앱이 시작되지 않는 기기에도 앱을 내줍니다.
 - **Android 최소·목표 API와 16KB 페이지**: 자동 보호가 켜져 있으면 Play용 AAB는 minSdk 24 이상이어야 합니다(Google 도움말 "자동 보호"). 1.6.1부터 minSdk를 24로 올려 자동 보호를 그대로 씁니다. 2026-08-31부터 새 앱과 업데이트는 API 36 이상을 목표로 해야 하고, 2027-02-01부터는 16KB 페이지를 지원하지 않는 업데이트를 출시할 수 없습니다. 지금 빌드는 셋 다 맞고(minSdk 24는 1.6.1부터), CI가 Play용 AAB마다 확인합니다.
-- 빌드 번호는 이제 빌드마다 증가합니다(`YYDDDHHMM`).
+- **빌드 번호**: iOS는 빌드 시각(`YYDDDHHMM`)이라 빌드마다 커집니다. Android는 `client/version.env`의 번호를 버전마다 1씩 올립니다([ci.md](ci.md)의 "앱 버전").
 
 ### iOS: App Store Connect 자동화에 필요한 것
 
@@ -1089,18 +1088,18 @@ Apple의 App Review가 iOS 앱 심사에 쓸 데모 계정을 요구해서, 2026
 6. **데모 Windows PC**: 심사자가 원격 제어를 보려면 항상 켜져 있는 데모 Windows PC의 ID와 영구 비밀번호가 필요합니다(위 목록). 1.8.0부터는 그 PC의 ID를 `review.conf`의 `PC=` 줄에 넣어야 이 계정으로 연결되고(`review-conf.py --pc <PC ID>`, 런북 7-17), 그 PC는 출입증이 있어야 온라인입니다. 1.9.2의 hjv-api부터는 그 PC를 **이 데모 계정으로 묶습니다**(HJViewer 1.9.2를 설치해 켠 뒤 그 PC에서 데모 계정으로 로그인, 런북 7-17의 "데모 PC 묶기"). 그 PC는 동기화로 등록만 하는 출입증을 받아 `UNTIL`까지 온라인이고, 심사자가 앱에서 계정을 지워도, 다시 로그인해도 남습니다. 1.9.5의 5분 종료도 이 PC를 끝내지 않습니다. 묶인 PC는 HJViewer가 로그인되어 있지 않아도 종료하지 않고, 심사자가 계정을 지워도 묶인 채이기 때문입니다. 그 PC의 HJViewer에서 [로그아웃]을 하거나 심사가 끝나 계정을 지우면(7번) 묶음이 풀리고, 그 뒤에는 쓰지 않은 지 5분 뒤 종료합니다([1.9.5: 사용자에게 달라지는 것](#195-사용자에게-달라지는-것)). 교직원(운영자) 계정에 묶지 않으므로, 심사자가 데모 PC를 원격으로 보다 HJViewer의 계정 화면을 열어도 교직원의 이름이나 포탈 ID가 보이지 않고, 최고운영자의 관리자 화면(교직원의 이름·PC·주소)도 없습니다(이 계정은 최고운영자가 되지 않음. 2번의 확인(런북 7-17의 4번) 뒤에는 데모 PC의 HJViewer가 로그인되어 있지도 않음). 이미 교직원 계정에 묶어 둔 PC는 그 PC에서 그 로그인을 로그아웃해 풀고 묶습니다. 심사 중에는 데모 PC의 HJViewer에서 어떤 계정으로도 로그인하거나 로그아웃하지 않습니다(데스크톱의 로그아웃은 데모 PC를 계정에서 뺌). 그런 PC를 둘지, 어느 PC를 쓸지는 사용자가 정합니다. 추천은 웹캠을 붙인 전용 물리 Windows PC 한 대입니다(메모가 카메라 보기가 열린다고 말함). VM은 웹캠이 없어 카메라 보기가 "No cameras" 오류이므로, 메모의 웹캠 없음 변형([store/README.md](../store/README.md)의 "심사 메모")과 함께만 씁니다. 그 PC의 Windows 사용자는 비밀번호 없이 둡니다(메모의 문장). 비밀번호를 두면 메모를 README의 Windows 비밀번호 변형으로 바꿉니다. 그 PC의 HJViewer 권한 설정에서 'Enable recording session'과 'Enable remote restart'는 끕니다. iOS 앱은 세션을 녹화하지 않는데, 녹화를 허락한 PC에서는 세션 메뉴에 눌러도 아무 일도 하지 않는 녹화 항목이 보이기 때문입니다(끄면 그 항목이 사라짐, 런북 7-17 "데모 PC 묶기" 1단계).
 7. **끝내기**: 심사가 끝나면 사용자 승인 뒤 운영 에이전트가 파일과 계정을 지웁니다(런북 7-17의 6번). 계정을 지우면 데모 PC도 풀려 몇 분 안에 오프라인이 됩니다(파일만 지우면 데모 PC는 받아 둔 출입증으로 `UNTIL`까지, 최대 24시간 더 온라인). 1.9.5부터는 풀린 데모 PC의 HJViewer가 쓰지 않은 지 5분 뒤 스스로 종료하므로, 다음 심사를 준비할 때 그 PC에서 HJViewer를 먼저 열고 다시 묶습니다(런북 7-17의 "데모 PC 묶기"). App Store Connect의 로그인 정보는 다음 심사 때 새 파일의 값으로 바꿉니다. 1.9.1부터는 새 `review.conf`를 만들 때마다 시크릿 `REVIEW_DEMO_USER`, `REVIEW_DEMO_PASSWORD`와 변수 `REVIEW_DEMO_UNTIL`을 바꾸고(store-release.md의 시크릿 명령), 다음 prepare가 콘솔에 넣습니다.
 
-### Android: Google Play 비공개 테스트(Alpha)
+### Android: Google Play
 
-CI와 처음 한 번 할 일은 [ci.md](ci.md)의 "Google Play 업로드"에 있습니다. 여기에는 Play의 규칙과 정할 것을 적습니다. 1.9.0부터 앱은 비공개 테스트 트랙 Alpha로 나가고, 1.9.1부터 스토어 실행([store-release.md](store-release.md))이 올립니다(1.9.3은 스토어 실행의 설정 전이라 소유자가 손으로 올림). 아래의 내부 테스트 문장은 1.6.x 때 내부 테스트 트랙을 쓰던 기록입니다.
+앱은 Google Play의 **프로덕션**에 나와 있습니다(2026-12-22에 소유자가 확인). 버전마다 할 일은 [store-release.md](store-release.md)의 "Google Play 프로덕션 출시"에, CI가 만드는 AAB와 처음 한 번 한 일은 [ci.md](ci.md)의 "Google Play 업로드"에 있습니다. 여기에는 Play의 규칙과 정한 것을 적습니다.
 
-- **계정**: Play 개발자 계정은 이미 있습니다. 개인 계정은 Play에 법적 이름, 국가, 개발자 이메일이 표시됩니다. 한국 개발자의 개인 계정은 개발자 전화번호도 추가하고 인증해야 하고, 그 번호도 Google Play에 표시됩니다. 인증한 전화번호가 없으면 앱을 게시할 수 없습니다. 내부 테스트 앱은 참여한 테스터만 봅니다. 새 개인 계정은 앱을 내기 전에 실제 Android 휴대폰으로 기기 인증을 해야 합니다.
-- **내부 테스트는 바로 쓸 수 있습니다.** 2023-11-13 이후 만든 개인 계정의 "테스터 12명 이상, 14일 연속" 비공개 테스트는 **프로덕션** 출시를 신청할 때만 필요합니다. 내부 테스트는 테스터 100명까지이고, 앱 설정(스토어 등록정보, 콘텐츠 등급, 타깃층, 데이터 보안)을 마치기 전에 시작할 수 있습니다. 새 빌드는 Play가 처리를 마치면 보통 몇 분 안에 테스터가 받을 수 있게 됩니다. 실제로 설치되는 때는 휴대폰의 Play 스토어 자동 업데이트 설정을 따릅니다.
-- **심사**: 비공개 테스트(Alpha)의 출시는 매번 Google 심사(몇 시간–7일)를 거칩니다. 앞 변경이 심사 중이면 스토어 실행의 upload가 멈춥니다([store-release.md](store-release.md)). 1.6.x 때의 내부 테스트 업데이트는 심사하지 않았습니다. 다만 게시 뒤 소급 심사는 있을 수 있습니다. 앱 설정을 모두 마친 앱은 첫 내부 출시가 심사를 받고(몇 시간에서 7일), 설정을 다 마치지 않은 앱은 예외입니다. 거절된 뒤에는 다음 제출이 심사를 통과해야 내부 테스터에게도 나갑니다.
-- **첫 업로드는 Play Console에서 직접** 합니다. API로는 앱을 만들 수 없고, 빌드가 하나 이상 올라간 앱만 다룰 수 있습니다. 패키지 이름은 첫 업로드로 정해지고 바꿀 수 없습니다.
-- **앱 서명 키**: 2026년부터 새 앱은 기본으로 Google이 만든 하이브리드 키(RSA 4096 + ML-DSA-65)로 서명됩니다. 이 기본값은 공개 테스트나 프로덕션에 처음 출시하기 전까지 바꿀 수 있지만, 키를 바꾸면 내부 테스터는 더 이상 업데이트를 받지 못합니다. 업로드 키는 RSA 2048비트 이상이어야 하고, 지금 키스토어(RSA 4096, 2054년까지 유효)가 맞습니다.
+- **계정**: Play 개발자 계정은 이미 있습니다. 개인 계정은 Play에 법적 이름, 국가, 개발자 이메일이 표시됩니다. 한국 개발자의 개인 계정은 개발자 전화번호도 추가하고 인증해야 하고, 그 번호도 Google Play에 표시됩니다. 인증한 전화번호가 없으면 앱을 게시할 수 없습니다.
+- **트랙**: 프로덕션의 버전은 출시한 국가의 누구나 Play 스토어에서 찾아 설치합니다. 비공개 테스트(Alpha)는 프로덕션에 나오기 전에 쓰던 트랙이고, 어떤 버전을 테스터에게만 먼저 주려고 할 때 다시 쓸 수 있습니다. 프로덕션의 versionCode가 더 높으면 Alpha의 테스터도 프로덕션의 버전을 받습니다. 내부 테스트에 참여한 계정은 둘 다 받지 못하므로, 확인에 쓰는 계정은 내부 테스트에서 나갑니다. 새 버전이 실제로 설치되는 때는 휴대폰의 Play 스토어 자동 업데이트 설정을 따릅니다.
+- **심사**: 출시마다 Google의 심사를 거칩니다. 보통 몇 시간이고 드물게 7일을 넘으므로, Google은 일주일의 여유를 두라고 합니다. 앞 변경이 심사 중일 때 더 보내면 순서가 뒤로 밀릴 수 있습니다. 거절되면 지금 나가 있는 버전은 그대로 나가고, 고친 것은 게시 개요에서 다시 보내야 합니다. 게시한 뒤의 소급 심사도 있을 수 있습니다.
+- **versionCode**: 업데이트의 versionCode는 지금 나가 있는 것보다 높아야 하고, Google Play는 한 번 올린 번호를 다시 받지 않습니다. 스토어와 휴대폰이 사용자에게 보이는 것은 버전 이름(`1.9.5`)입니다. 이 번호는 우리가 출시 노트 끝에 적는 줄에 나옵니다. 정하는 법은 [ci.md](ci.md)의 "앱 버전"에 있습니다.
+- **패키지 이름** `kr.ac.yonsei.hjviewer`는 첫 업로드로 정해졌고 바꿀 수 없습니다.
+- **앱 서명 키**: 2026년부터 새 앱은 기본으로 Google이 만든 하이브리드 키(RSA 4096 + ML-DSA-65)로 서명됩니다. 이 기본값은 공개 테스트나 프로덕션에 처음 출시하기 전까지만 바꿀 수 있습니다. 업로드 키는 RSA 2048비트 이상이어야 하고, 지금 키스토어(RSA 4096, 2054년까지 유효)가 맞습니다.
   - **결정(2026-10-12): 기본값(Google 생성 키)을 그대로 두고 지금 키스토어를 업로드 키로 씁니다.** 새 시크릿이 없습니다. Play 설치본과 사이드로드 APK는 서명이 달라 서로 업데이트하지 못하므로, 휴대폰마다 한쪽만 쓰고 바꿀 때는 지우고 설치합니다.
-  - 대안: 지금 키를 Play에 제공하고 업로드 키를 새로 만듭니다. Android 16 이하에서는 두 채널이 서로 업데이트할 수 있지만, Android 17 이상의 하이브리드 서명과 어떻게 맞물리는지는 문서에 없습니다.
-- **서비스 계정은 최소 권한**: Play Console에서 HJViewer에만 "앱을 테스트 트랙으로 출시" 권한을 줍니다. 프로덕션에는 출시할 수 없는 권한입니다. 이 권한으로 내부 앱 공유에도 올릴 수 있으므로 내부 앱 공유는 이메일 목록으로 제한합니다([ci.md](ci.md)의 "처음 한 번 할 일" 7단계). Play 계정과 Cloud 프로젝트를 연결할 필요는 없습니다. 2024-05-03 이후 만든 Google Cloud 조직은 서비스 계정 키 생성을 기본으로 막으므로, 조직이 없는 개인 Google 계정의 프로젝트를 씁니다.
+- **서비스 계정은 최소 권한**: 스토어 실행으로 비공개 테스트에 올릴 때만 필요합니다. Play Console에서 HJViewer에만 "앱을 테스트 트랙으로 출시" 권한을 줍니다. 프로덕션에는 출시할 수 없는 권한이고, 프로덕션은 소유자가 손으로 출시합니다. 이 권한으로 내부 앱 공유에도 올릴 수 있으므로 내부 앱 공유는 이메일 목록으로 제한합니다([ci.md](ci.md)의 "처음 한 번 할 일" 7단계). Play 계정과 Cloud 프로젝트를 연결할 필요는 없습니다. 2024-05-03 이후 만든 Google Cloud 조직은 서비스 계정 키 생성을 기본으로 막으므로, 조직이 없는 개인 Google 계정의 프로젝트를 씁니다.
 - **권한과 선언**(1.5.1 번들에서 잰 값)
   - **정정**: `MANAGE_EXTERNAL_STORAGE`와 저장소 읽기·쓰기 권한은 병합된 매니페스트에 **없습니다.** upstream이 `tools:node="remove"`로 뺍니다. 그래서 "모든 파일 접근" 선언은 필요 없습니다.
   - **접근성 서비스**(`InputService`, 제어받을 때의 원격 입력): Play Console의 접근성 API 선언(목적, 데이터, 시연 영상)이 필요합니다. 접근성 도구가 아니므로 앱 안에 눈에 띄는 고지와 동의 화면도 있어야 하고, 매니페스트 설명으로 대신할 수 없습니다. 지금의 안내 대화상자는 목적만 말하고, 서비스가 화면 내용을 읽을 수 있다는 점은 말하지 않습니다. 그래서 이 요건에 못 미칠 가능성이 큽니다.
@@ -1120,18 +1119,16 @@ CI와 처음 한 번 할 일은 [ci.md](ci.md)의 "Google Play 업로드"에 있
 
   B'는 B의 방식(접근성 서비스, 화면·소리 서비스, 오버레이, 부팅 수신기와 그 권한을 빼는 매니페스트, upstream의 outgoing-only 설정)을 Play 빌드만이 아니라 모든 Android 빌드에 씁니다. 휴대폰이 PC를 제어한다는 주 용도와 맞습니다.
 - **Play 앱은 Play로만 업데이트**: Play에서 받은 앱은 Play의 업데이트 말고 다른 방법으로 자신을 업데이트하면 안 됩니다. 1.6.0의 업데이트 화면은 Play 설치본에서 Play 스토어를 엽니다. 앱 안 설치에 쓰는 설치 권한과 파일 제공자는 Play용 AAB에서 빠집니다([ci.md](ci.md)의 "Google Play 업로드").
-- **앱 액세스**(1.8.0, 출입 확인을 켠 서버): 로그인해야 연결되므로 Play Console의 앱 콘텐츠 → 앱 액세스에 심사용 데모 계정(iOS와 같은 계정, 같은 `review.conf`)의 ID와 비밀번호, 데모 PC의 ID와 비밀번호를 넣습니다. 심사의 메모는 위 "iOS: 심사용 데모 계정" 3번의 1.8.0 문구와 같습니다. Play의 소급 심사는 언제든 올 수 있으므로, 이 값을 Play에 둔 동안에는 `UNTIL`(90일까지)이 지나기 전에 새 파일로 이어 주고 Play의 값도 바꿉니다.
-- **AGPL**: Play로 받은 앱에는 고지 파일이 없습니다. 출시 노트에 이 빌드의 소스 커밋 링크가 들어가고, 앱 정보 화면에 소스 링크가 있습니다.
+- **앱 액세스**(1.8.0, 출입 확인을 켠 서버): 로그인해야 연결되므로 Play Console의 앱 콘텐츠 → 앱 액세스(지금 이름은 '로그인 세부정보')에 심사용 데모 계정(iOS와 같은 계정, 같은 `review.conf`)의 ID와 비밀번호, 데모 PC의 ID와 비밀번호를 넣습니다. 심사의 메모는 위 "iOS: 심사용 데모 계정" 3번의 1.8.0 문구와 같습니다. 출시마다 심사가 있고 소급 심사도 언제든 올 수 있으므로, 이 값을 Play에 둔 동안에는 `UNTIL`(90일까지)이 지나기 전에 새 파일로 이어 주고 Play의 값도 바꿉니다.
+- **AGPL**: Play로 받은 앱에는 고지 파일이 없습니다. 그래서 출시 노트의 끝에 이 빌드의 소스 커밋 링크를 넣습니다(손으로 낼 때는 손으로). 앱 정보 화면에도 소스 링크가 있습니다.
 - **배경**: upstream RustDesk는 원격 지원 사기 문제로 2023년에 Google Play에서 스스로 내려갔습니다. 원격 입력과 무인 접속을 함께 가진 앱은 심사 위험이 큽니다.
-- **프로덕션**은 계획에 없습니다. 하려면 12명 × 14일 비공개 테스트와 심사를 거쳐야 하고, 다음이 필요합니다.
-  - 데이터 보안 양식, 개인정보 처리방침, 콘텐츠 등급, 대상 연령
-  - 심사자 접속 정보(데모 PC)
-  - 스토어 그래픽: 512px 아이콘, 1024×500 그래픽, 스크린샷 2장 이상
+- **양식과 등록정보**: 데이터 보안, 개인정보처리방침, 콘텐츠 등급, 대상 연령, 앱 액세스, 스토어 등록정보와 그래픽은 Play Console에 있습니다. 새 버전이 앱의 권한이나 모으는 데이터를 바꾸면 그 답도 같은 출시에서 바꿉니다. 저장소에는 출시 노트만 있습니다([store/README.md](../store/README.md)).
 
 ## 출처
 
 - Apple: [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/), [기기 등록(Ad Hoc 100대)](https://developer.apple.com/help/account/devices/devices-overview), [TestFlight 개요](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview), [내부 테스터](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers), [TestFlight(내부 테스터가 될 수 있는 역할)](https://developer.apple.com/testflight/), [사용자 추가와 앱 접근 제한](https://developer.apple.com/help/app-store-connect/manage-your-team/add-and-edit-users), [API 키 만들기](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api), [서드파티 SDK 요건](https://developer.apple.com/support/third-party-SDK-requirements/), [Required reason API](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api), [스크린샷 규격](https://developer.apple.com/help/app-store-connect/reference/screenshot-specifications), [수출 규정](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption)
-- Google: [Publishing API 시작](https://developers.google.com/android-publisher/getting_started), [Edits(첫 업로드 수동)](https://developers.google.com/android-publisher/edits), [신규 개인 계정 테스트 요건](https://support.google.com/googleplay/android-developer/answer/14151465), [테스트 트랙](https://support.google.com/googleplay/android-developer/answer/9845334), [앱 서명](https://developer.android.com/studio/publish/app-signing), [App Bundle](https://developer.android.com/guide/app-bundle), [접근성 API 정책](https://support.google.com/googleplay/android-developer/answer/10964491), [포그라운드 서비스 신고](https://support.google.com/googleplay/android-developer/answer/13392821), [데이터 보안](https://support.google.com/googleplay/android-developer/answer/10787469)
+- Google: [Publishing API 시작](https://developers.google.com/android-publisher/getting_started), [Edits(첫 업로드 수동)](https://developers.google.com/android-publisher/edits), [테스트 트랙](https://support.google.com/googleplay/android-developer/answer/9845334), [앱 서명](https://developer.android.com/studio/publish/app-signing), [App Bundle](https://developer.android.com/guide/app-bundle), [접근성 API 정책](https://support.google.com/googleplay/android-developer/answer/10964491), [포그라운드 서비스 신고](https://support.google.com/googleplay/android-developer/answer/13392821), [데이터 보안](https://support.google.com/googleplay/android-developer/answer/10787469)
 - Google, 2026-10-12 추가: [변경 심사와 게시](https://support.google.com/googleplay/android-developer/answer/9859654), [권한 선언](https://support.google.com/googleplay/android-developer/answer/9214102), [Play 앱 서명(하이브리드 키 기본값)](https://support.google.com/googleplay/android-developer/answer/9842756), [출시 준비(출시 노트 500자, 키 변경과 테스터)](https://support.google.com/googleplay/android-developer/answer/9859348), [사용자와 권한](https://support.google.com/googleplay/android-developer/answer/9844686), [개발자 정보 표시](https://support.google.com/googleplay/android-developer/answer/13628312), [기기 인증](https://support.google.com/googleplay/android-developer/answer/14316361), [사용자 데이터 정책](https://support.google.com/googleplay/android-developer/answer/10144311), [기기 및 네트워크 악용(자기 업데이트 금지)](https://support.google.com/googleplay/android-developer/answer/9888379), [목표 API 수준](https://developer.android.com/google/play/requirements/target-sdk), [16KB 페이지](https://developer.android.com/guide/practices/page-sizes), [버전(versionCode 상한)](https://developer.android.com/studio/publish/versioning), [명령줄 빌드(번들은 jarsigner로 서명)](https://developer.android.com/build/building-cmdline), [APKs and Tracks](https://developers.google.com/android-publisher/tracks), [edits.commit](https://developers.google.com/android-publisher/api-ref/rest/v3/edits/commit), [서버 간 OAuth 2.0](https://developers.google.com/identity/protocols/oauth2/service-account), [보안 기본값 조직(키 생성 차단)](https://docs.cloud.google.com/resource-manager/docs/secure-by-default-organizations)
+- Google, 2026-12-22 추가: [앱 업데이트(더 높은 버전 코드)](https://support.google.com/googleplay/android-developer/answer/9859350), [단계적 출시](https://support.google.com/googleplay/android-developer/answer/6346149), [전체 출시된 버전 중지](https://support.google.com/googleplay/android-developer/answer/16285429), [로그인 세부정보 요구사항](https://support.google.com/googleplay/android-developer/answer/15748846)
 - GitHub: [Secure use(구조화된 값은 값마다 시크릿)](https://docs.github.com/en/actions/reference/security/secure-use)
 - 개발자 보고(공식 아님): [포그라운드 서비스 신고가 없어 내부 트랙 커밋 403](https://discuss.bitrise.io/t/play-store-upload-failing-failed-to-commit-edit-error-googleapi-error-403-you-must-let-us-know-whether-your-app-uses-any-foreground-service-permissions-forbidden/23982), [개인정보처리방침 없이 내부 테스트 업로드 거절](https://b4x.com/android/forum/threads/play-store-cant-upload-internal-testing-app-without-privacy-policy.159721/), [CI 업로드 뒤 권한 선언 안내가 안 보임](https://dulanwirajith.medium.com/google-play-permissions-declaration-not-showing-heres-how-i-fixed-it-after-a-ci-cd-upload-7f3443224918), [흔한 Google Play 오류와 권한 적용 지연](https://docs.codemagic.io/troubleshooting/common-google-play-errors/), [RustDesk와 원격 지원 사기(Play 철수)](https://rustdesk.com/blog/rustdesk-and-remote-access-scams/)
