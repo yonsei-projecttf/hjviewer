@@ -993,7 +993,7 @@ Android 잡의 번들 단계가 내는 메시지는 다음과 같습니다.
 
 | 메시지 | 대처 |
 |---|---|
-| 경고 `This run has no Play bundle` | 번들 단계가 실패했습니다(확인 빌드가 아닌 실행). Google Play에 올릴 `-play` 아티팩트가 없습니다. 이 실행의 APK는 그대로 씁니다. "Build Play bundle"과 "Sign and check Play bundle"의 로그에서 까닭을 보고 고칩니다. `play`를 켠 실행과 확인 빌드에서는 같은 문제로 Android 잡이 실패합니다. |
+| 경고 `This run has no Play bundle` | 번들 단계가 실패했습니다(확인 빌드가 아닌 실행). Google Play에 올릴 `-play` 아티팩트가 없습니다. 이 실행의 APK에는 영향이 없습니다. "Build Play bundle"과 "Sign and check Play bundle"의 로그에서 까닭을 보고 고칩니다. 출시할 실행이면 TestFlight 업로드와 태그 전에 고쳐 다시 빌드합니다. 그 뒤에는 새 버전이 필요합니다(위 "앱 버전"). `play`를 켠 실행과 확인 빌드에서는 같은 문제로 Android 잡이 실패합니다. |
 | `versionCode is A, expected B` | 번들의 versionCode가 `client/version.env`의 번호가 아닙니다. "Build Play bundle"이 `--build-number`에 `HJV_ANDROID_VERSION_CODE`를 주는지 봅니다. |
 | `the bundle has '…', which only the side-loaded APK may have` | 사이드로드 전용 항목이 번들에 들어 있습니다. `client/play/AndroidManifest.xml`이 그 항목을 정확한 이름으로 빼는지 봅니다. `PLAY_MANIFEST`에 넣어서 통과시키지 않습니다. |
 | `the bundle was built without the Play manifest overlay` | 번들에 Play 전용 매니페스트의 표지가 없습니다. "Build Play bundle"이 그 파일을 복사했는지, Gradle이 `src/release/AndroidManifest.xml`을 병합했는지 봅니다. |

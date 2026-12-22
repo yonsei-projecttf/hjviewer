@@ -105,10 +105,10 @@ play <버전> <versionCode> upload production <소스 커밋 40자리> <날짜> 
 | # | Android | iOS | 누가 |
 |---|---|---|---|
 | 0 | 빌드 전: `client/version.env`의 버전과 Android 번호를 함께 올림([ci.md](ci.md)의 "앱 버전"). `store/`의 글을 이 버전으로(두 `version.txt`, 두 언어의 `whats_new.txt`, `release_notes.txt`, [store/README.md](../store/README.md)). Play의 출시 노트는 스토어에서 모두가 읽습니다. 소유자가 공개될 글을 확인한 뒤 push. 비공개 `build.yml`·`store.yml`의 고정 SHA를 그 커밋으로(공개 main의 조상인지 `git merge-base --is-ancestor <sha> origin/main`으로 확인). 첫 App Store 버전의 판을 정하기 전이거나 그 판이 main의 글보다 앞 판일 때의 `store.yml`은 아래 "첫 App Store 버전만"대로 | 같음(iOS 빌드 번호는 빌드 시각이라 올릴 것이 없음) | 에이전트 초안, 소유자 확인 |
-| 1 | `build.yml`(`platforms=all`): Windows·Android·iOS(와 hjv-relay)를 한 실행에서 함께 빌드합니다(2026-10-27 사용자 결정). 이 실행은 아무것도 나눠 주지 않습니다(Play에 올리지 않음, `-play` AAB는 30일) → **Windows 게이트**: 그 실행의 Windows 설치 시험 단계가 성공하고 소유자가 그 설치본을 Windows에서 확인한 것. 나눠 주는 일은 모두 게이트 뒤입니다 | 같은 실행이 서명된 IPA를 산출물로만 남깁니다 | 에이전트, 소유자 |
+| 1 | `build.yml`(`platforms=all`): Windows·Android·iOS(와 hjv-relay)를 한 실행에서 함께 빌드합니다(2026-10-27 사용자 결정). 이 실행은 아무것도 나눠 주지 않습니다(Play에 올리지 않음, `-play` AAB는 30일) → 에이전트가 산출물에 `…-android-aarch64-play`가 있고 경고 "This run has no Play bundle"이 없는지 봅니다. 번들 단계가 실패해도 실행은 성공으로 끝나기 때문입니다([ci.md](ci.md)의 "Google Play 업로드"). 없으면 TestFlight 업로드와 태그 전에 고쳐 다시 빌드합니다 → **Windows 게이트**: 그 실행의 Windows 설치 시험 단계가 성공하고 소유자가 그 설치본을 Windows에서 확인한 것. 나눠 주는 일은 모두 게이트 뒤입니다 | 같은 실행이 서명된 IPA를 산출물로만 남깁니다 | 에이전트, 소유자 |
 | 2 | 게이트 뒤에 따로 할 빌드 없음(1의 APK와 `-play` AAB를 씀) | 게이트 뒤: `build.yml -f platforms=ios -f testflight=true -f testflight_run=<1의 실행 ID>`(빌드 없이 1의 IPA를 TestFlight에 올림, 7일 안) | 에이전트 |
 | 3 | 같은 실행의 APK로 확인(APK 설치본 기기) | `store.yml ios status`로 처리를 본 뒤 TestFlight에서 확인 | 소유자 |
-| 4 | 태그 `client-<버전>`, 산출물을 `build/release-<버전>/`에(스토어 정책을 낼 때까지 지우지 않음) | 같음 | 에이전트 |
+| 4 | 3번까지 확인한 뒤 태그 `client-<버전>`, 산출물을 `build/release-<버전>/`에(스토어 정책을 낼 때까지 지우지 않음) | 같음 | 에이전트 |
 | 5 | 패키지 정책(Windows·APK, 빌드 뒤 7일 안) | ios는 그대로(`--hold ios`). 스토어 항목(android_play, ios)은 늘 스토어 정책(9번)에서 올리고, App Store 제출 중에는 반드시 그대로 | 에이전트 초안, 소유자 서명 |
 | 6 | 전제: 서버에 이 버전의 hjv-api가 돌고 있음(1.9.1: 계정 삭제, [server-runbook.md](server-runbook.md) 9-10. 1.9.2: 데모 PC, 9-11 확인의 `lifetimes:` 줄). **소유자가 1의 `-play` AAB를 Play Console에서 프로덕션에 출시**(아래 "Google Play 프로덕션 출시"). 4번의 태그까지 끝나 더 고칠 것이 없을 때 올립니다. 심사에 보냈다고 알리면 에이전트가 출시 기록에 `production` 줄을 더합니다(위 "출시 기록"). 비공개 테스트에만 먼저 낼 때는 "내보내도 됨" → `store.yml android upload run_id=<1의 실행 ID>` | 같은 전제. "내보내도 됨" → `store.yml ios submit`(첫 App Store 버전은 아래) | Android는 소유자, 기록은 에이전트. iOS는 소유자 승인, 에이전트 실행 |
 | 7 | Google 심사(보통 몇 시간, 드물게 7일 넘게) | App Review | — |
@@ -127,8 +127,8 @@ play <버전> <versionCode> upload production <소스 커밋 40자리> <날짜> 
 
 버전마다 소유자가 Play Console에서 손으로 합니다. 메뉴와 단추의 이름은 Google의 한국어 도움말에서 가져왔으므로 화면과 조금 다를 수 있습니다.
 
-1. **올리는 때**: Windows 게이트를 통과하고 태그 `client-<버전>`까지 만든 뒤, 더 고칠 것이 없을 때 올립니다. **한 번 올린 versionCode는 다시 쓸 수 없습니다.** 게시하지 않고 지운 임시 버전의 번호도 쓴 것으로 봅니다(풀리는지는 Google의 도움말에 없음). 올린 뒤에 고치게 되면 버전과 번호를 함께 올려 새로 빌드합니다(1.9.5를 고치면 1.9.6과 263162031, [ci.md](ci.md)의 "앱 버전").
-2. **올릴 것**: 에이전트가 두 가지를 준비합니다.
+1. **올리는 때**: 소유자가 그 빌드의 Windows 설치본과 APK를 확인하고(위 1–3번) 태그 `client-<버전>`까지 만든 뒤, 더 고칠 것이 없을 때 올립니다. 심사를 통과하면 저절로 나가고, 받은 휴대폰에서는 되돌릴 수 없습니다. **한 번 올린 versionCode는 다시 쓸 수 없습니다.** 게시하지 않고 지운 임시 버전의 번호도 쓴 것으로 봅니다(풀리는지는 Google의 도움말에 없음). 올린 뒤에 고치게 되면 버전과 번호를 함께 올려 새로 빌드합니다(1.9.5를 고치면 1.9.6과 263162031, [ci.md](ci.md)의 "앱 버전").
+2. **올릴 것**: 에이전트가 두 가지를 준비해, 소유자의 확인을 들은 뒤에 건넵니다. 확인할 설치 파일과 함께 미리 건네지 않습니다.
    - 빌드 실행의 `…-android-aarch64-play` 아티팩트에 있는 AAB. versionCode는 그 실행 요약의 Play 번들 줄에 있고, `client/version.env`의 번호와 같습니다. APK는 올리지 않습니다.
    - 출시 노트. `store/play/ko-KR/release_notes.txt`의 글 뒤에 `HJViewer <버전> (<versionCode>)`와 `소스 코드(AGPL-3.0): https://github.com/yonsei-projecttf/hjviewer/tree/<태그의 커밋>` 두 줄을 더한 것입니다. 합쳐 500자 안이어야 합니다. 스토어 실행은 이 두 줄을 스스로 더하지만 손으로 낼 때는 손으로 넣습니다. Play로 받은 앱에는 고지 파일이 없으므로 빼지 않습니다(AGPL).
 3. **올리기**: 테스트 및 출시 → 프로덕션 → [새 버전 만들기] → [업로드]로 AAB → 버전과 versionCode 확인 → 출시 노트 → [다음] → 출시 비율 **100%** → [저장] → 게시 개요 → **[전송하여 검토받기]**.
