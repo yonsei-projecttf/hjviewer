@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The stores' side of a policy (auto-deploy design 3-7, 3-8): the Google Play track the store
-//! run uploads to, and the release record `store-releases.txt` of the build repository.
+//! The stores' side of a policy (auto-deploy design 3-7, 3-8): the Google Play track whose release
+//! counts, and the release record `store-releases.txt` of the build repository.
 //!
 //! The record has one line per store action, never changed or removed:
 //!
@@ -10,22 +10,26 @@
 //! play 1.9.1 263122249 upload alpha <commit> 2026-10-28 store #12 build-run 4242
 //! appstore 1.9.1 263120249 submit - <commit> 2026-10-28 store #13
 //! appstore 1.9.1 263120249 release - <commit> 2026-11-02 store #15
+//! play 1.9.5 263162030 upload production <commit> 2026-12-23 by hand in Play Console
 //! ```
 //!
 //! `policy` reads it only for T3: an `appstore … release` line says the App Store has handed out
 //! a version, so a policy that changes the iOS entry with `--no-appstore` (without naming the App
 //! Store version) is probably a mistake of the kind seq 5 made with `android_play`. The draft
 //! says so, and `sign` asks for a typed `yes`. The tool never asks the stores themselves: what
-//! the operator confirms (`--play-live`, `--appstore-live`) comes from the store run's `status`.
+//! the operator confirms is what they saw, for `--play-live` in the Play Console, for
+//! `--appstore-live` in the store run's `status`.
 
 use crate::{
     provenance::{Settings, Tools},
     version::Version,
 };
 
-/// The closed testing track the store run uploads to (owner's decision of 2026-10-26: the
-/// default closed track Alpha, API name `alpha`). `--play-live` confirms a release there.
-pub const PLAY_TRACK: &str = "alpha";
+/// The Google Play track whose release `--play-live` confirms: production, where the operator
+/// releases by hand. The one `android_play` entry judges every install from Google Play: with a
+/// version that only the testers of `alpha` have (the track the store run uploads to), it would send
+/// production's users to an update Google Play does not give them, and its `min` would block them.
+pub const PLAY_TRACK: &str = "프로덕션";
 
 /// Where the release record is in the build repository (its default branch).
 pub const RECORD_PATH: &str = "store-releases.txt";
@@ -179,12 +183,15 @@ appstore 1.9.1 263120249 submit - 1111111111111111111111111111111111111111 2026-
 appstore 1.9.1 263120249 release - 1111111111111111111111111111111111111111 2026-11-02 store #15
 ";
         let by_hand = "play 1.9.0 262932441 upload alpha 3333333333333333333333333333333333333333 2026-10-21 by hand\n";
-        let cases: [(&str, Result<Option<&str>, usize>); 29] = [
-            // read by both, as before: the record job's lines, one written by hand, CRLF lines, tabs
-            // and runs of spaces, comments and blank lines, no newline at the end, builds of 1 and
-            // 18 digits, a Unicode space after the fourth field, no lines
+        let production = "play 1.9.5 263162030 upload production 2222222222222222222222222222222222222222 2026-12-23 by hand in Play Console\n";
+        let cases: [(&str, Result<Option<&str>, usize>); 30] = [
+            // read by both, as before: the record job's lines, two written by hand (Alpha, and a
+            // release in production), CRLF lines, tabs and runs of spaces, comments and blank lines,
+            // no newline at the end, builds of 1 and 18 digits, a Unicode space after the fourth
+            // field, no lines
             (written, Ok(Some("1.9.1"))),
             (by_hand, Ok(None)),
+            (production, Ok(None)),
             (
                 "# note\r\n\r\nappstore 1.9.1 263120249 release - x 2026-11-02 store #15\r\n",
                 Ok(Some("1.9.1")),

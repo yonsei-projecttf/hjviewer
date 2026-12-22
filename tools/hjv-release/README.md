@@ -87,7 +87,7 @@ HJV_POLICY_FLOOR=1:0
    ```
 
    - **App Store 제출이 열려 있는 동안(제출부터 승인·거절까지) 패키지 정책은 `--hold ios`로 냅니다.** 심사 기기는 샌드박스 영수증이라 TestFlight 화면을 봅니다. 정책의 `ios`가 심사 중인 버전보다 앞서면 배너와 [TestFlight 열기]가 나와 심사지침 2.2에 걸릴 수 있습니다(설계 3-3 규칙 2). 초안 전에 `store.yml ios status`가 출력하는 심사 중인 버전과 대조합니다.
-   - `android_play`는 그대로 둡니다. 그 항목이 없는 정책에서 `android`의 `min`을 올리면 Play 설치본이 앱 안 안내 없이 막히므로 도구가 거부합니다(T2, 아래 "스토어 관문"). 첫 `android_play`는 스토어 실행이 Play에 처음 올린 판(1.9.1이나 1.9.2, 소유자가 정함: `docs/store-release.md`의 "첫 App Store 버전만")이 게시된 뒤의 스토어 정책에서 넣습니다(설계 9절 1번). 그때까지 패키지 정책은 `android`의 `min`을 올리지 않습니다.
+   - `android_play`는 그대로 둡니다. 그 항목이 없는 정책에서 `android`의 `min`을 올리면 Play 설치본이 앱 안 안내 없이 막히므로 도구가 거부합니다(T2, 아래 "스토어 관문"). 첫 `android_play`는 그 버전이 Google Play의 프로덕션에 게시된 뒤의 스토어 정책에서 넣습니다(7번). 그때까지 패키지 정책은 `android`의 `min`을 올리지 않습니다.
 
 4. **(사용자)** 터미널에서 `build/signer/hjv-release`로 서명합니다. 그 전에 `build/signer/hjv-release version`이 찍는 커밋(`sign`이 맨 처음 `서명하는 도구: …`로 보이는 것과 같음)이 push한 main에 있고 그 뒤로 `tools/hjv-release`가 바뀌지 않았는지 봅니다(위 "빌드"). 둘 중 하나라도 찍히지 않으면 서명하지 않고 `scripts/build-signer.sh`부터 다시 돌립니다.
 
@@ -116,7 +116,7 @@ HJV_POLICY_FLOOR=1:0
    ```
 
 6. 사용자가 승인하면 `build/publish-1.6.1/`을 서버의 자기 홈으로 보내고, 허브-운영에게 런북 8-2의 네 값을 알려 줍니다: 버전, 위치(`policy-e<세대>-s<seq>.json`의 `e<세대>-s<seq>`), 정책 파일의 SHA-256(`sign`이 출력), `--relaxes`(보통 없음). `incoming/`은 root:root 0700이라 바로 보낼 수 없고, 허브-운영이 홈의 디렉터리를 `incoming/<버전>-<위치>`로 옮깁니다. 서버에서는 서명과 해시를 다시 확인한 뒤 **패키지를 먼저, 정책을 나중에** 넣습니다(`docs/server-runbook.md` 8-2). 서버 확인에 `--relaxes`는 루트 선언으로 일부러 완화할 때만 줍니다(`sign`이 목록을 출력).
-7. (에이전트) **스토어 정책**: 스토어가 그 버전을 내준 뒤 `android_play`와 `ios`를 올립니다. 근거는 스토어 실행의 `status`입니다(실행 요약 한 줄과 JSON 산출물): Android는 `store.yml android status`가 Play `alpha` 트랙의 그 versionCode를 게시(completed)로 보일 때, iOS는 `store.yml ios status`가 그 버전을 `READY_FOR_DISTRIBUTION`으로 보일 때입니다. 도구는 스토어를 조회하지 않고, 운영자가 본 값을 옵션으로 받습니다. 새 패키지가 없으므로 7일 규칙과 상관없습니다. `policy`가 Android 산출물의 버전과 versionCode를 `build/release-<버전>/`에서 읽으므로, 그 디렉터리는 스토어 정책을 낼 때까지 지우지 않습니다.
+7. (에이전트) **스토어 정책**: 스토어가 그 버전을 내준 뒤 `android_play`와 `ios`를 올립니다. 근거는 운영자가 스토어에서 본 것입니다. Android는 Play Console의 프로덕션 트랙에 그 versionCode가 게시(completed)되어 있을 때입니다. 프로덕션은 소유자가 손으로 출시하고, 스토어 실행의 `status`는 테스트 트랙만 보입니다. iOS는 `store.yml ios status`가 그 버전을 `READY_FOR_DISTRIBUTION`으로 보일 때입니다(실행 요약 한 줄과 JSON 산출물). 도구는 스토어를 조회하지 않고, 운영자가 본 값을 옵션으로 받습니다. 새 패키지가 없으므로 7일 규칙과 상관없습니다. `policy`가 Android 산출물의 버전과 versionCode를 `build/release-<버전>/`에서 읽으므로, 그 디렉터리는 스토어 정책을 낼 때까지 지우지 않습니다.
 
    ```sh
    hjv-release policy --prev ~/hjviewer-policy-archive/policy-e1-s8.json \
@@ -126,7 +126,7 @@ HJV_POLICY_FLOOR=1:0
        --out build/policy/draft-9.json
    ```
 
-   - `--play-live <versionCode>`: Play `alpha` 트랙에 게시된 versionCode입니다. `android_play`의 `latest`가 그 버전이 됩니다. 첫 `android_play` 항목은 `--min android_play=<android의 min>`으로 `android`와 같은 수준에 넣습니다(5-5).
+   - `--play-live <versionCode>`: Google Play의 프로덕션에 게시된 versionCode입니다. `android_play`의 `latest`가 그 버전이 됩니다. 첫 `android_play` 항목은 `--min android_play=<android의 min>`으로 `android`와 같은 수준에 넣습니다(5-5).
    - `--appstore-live <버전>`: App Store에 나온 버전입니다. 새 버전이면 도구가 아는 빌드의 버전이어야 합니다. `--ios-valid`로 확인한 빌드의 버전이거나, `--release-dir`에 그 버전의 iOS 산출물(`release.json`)이 있어야 합니다. 후자이면 `ios`의 `latest`가 그 버전으로 오르고, `testflight_build`도 그 산출물의 빌드가 됩니다. 항목에는 `appstore`로 적힙니다. 그 뒤로 `ios`의 `latest`와 `min`은 그 값을 넘지 못합니다(T3). App Store에 그 버전이 나온 뒤에는 TestFlight 빌드 확인(`--ios-valid`)이 필요 없습니다. `sign`은 새 App Store 버전을 `status`와 대조하라며 `yes`를 묻습니다. 서명한 값은 루트 선언(`--relax`) 없이는 내리지 못합니다.
    - 스토어 항목의 `min`을 올릴 때는 기본 7일 유예를 둡니다. 스토어 설치본은 휴대폰의 자동 업데이트 설정을 따르기 때문입니다. 0일은 보안 문제처럼 꼭 막아야 할 때만 씁니다(설계 3-5).
    - 두 스토어가 빌드 후 7일 안에 게시되면 패키지 정책과 한 정책으로 합쳐도 됩니다(설계 9절 14번).
@@ -149,7 +149,7 @@ hjv-release policy --prev none --server rd.example.com --release-dir build/relea
 - `--allow-input check_only`: 빌드 저장소의 `build.yml`이 `check_only` 입력을 넘기는데, 도구가 아직 그 입력을 모릅니다(`docs/ci.md`의 "릴리스 기록"). 도구는 모르는 입력을 넘기는 `build.yml`을 거부하므로 이 옵션으로 허락합니다(아래 "출처 확인" 3번).
 - `--latest ios=1.6.1`: TestFlight 빌드 262871353은 출시 실행(릴리스 디렉터리의 iOS 산출물은 빌드 262871309)이 아니라 같은 커밋의 iOS만 돌린 실행에서 왔습니다. 도구는 `--ios-valid`의 빌드 번호를 릴리스 디렉터리의 iOS 산출물과 맞춰 버전을 알아내므로, 다른 실행의 빌드면 버전을 `--latest ios=V`로 줍니다.
 - 유예: 첫 정책의 항목은 유예를 물을 때만(`--grace-days`, `--grace-until`) 유예 쌍을 받습니다(아래 표의 e, `grace_min` 0.0.0). 이 정책은 묻지 않았으므로 서버에 넣는 즉시 1.6.1 미만을 막습니다. 정책을 받은 1.6.x PC는 1.6.1 미만의 컨트롤러(1.5.x와 1.6.0)를 바로 거절하고, 1.6.0 앱은 업데이트 화면으로 바뀝니다. 1.5.1 앱은 정책을 읽지 않습니다. Android 5.1~6.0 휴대폰은 1.6.1을 설치할 수 없습니다(minSdk 24. 정책의 `os_min`도 24).
-- `--play-live`는 Google Play의 비공개 테스트 트랙 `alpha`(스토어 실행이 올리는 트랙, 소유자 결정 2026-10-26)에 그 버전이 게시(completed)된 뒤에만 줍니다. 첫 정책 때는 Play에 출시가 없어서 이 정책에는 `android_play` 항목이 없습니다. 지금(2026-10-26) `alpha`에는 소유자가 손으로 출시한 1.9.0이 있고, 그다음 판부터 스토어 실행이 같은 트랙에 올립니다. 첫 `android_play` 항목은 스토어 실행이 처음 올린 판(1.9.1이나 1.9.2, 2장 3번)이 `alpha`에 게시된 뒤의 스토어 정책에서 넣습니다(2장 7번, 5-5). `android_play` 항목이 없는 동안에는 Play로 설치한 앱이 앱 안 안내 없이 PC에서 `android` 항목의 최소 버전으로, hbbs에서 `MIN`으로 거절됩니다. `policy`가 "바뀌는 것"에 그렇게 알리고, 그동안 `android`의 `min`을 올리는 정책은 `--no-play` 없이는 만들지 않습니다(T2).
+- `--play-live`는 그 버전이 Google Play의 **프로덕션**에 게시(completed)된 뒤에만 줍니다. `android_play` 항목 하나가 Play에서 받은 앱을 모두 판정하기 때문입니다. 비공개 테스트(`alpha`)에만 올라간 버전을 넣으면 프로덕션에서 받은 앱이 Play에 아직 없는 업데이트를 안내하고, `min`까지 올리면 그 앱이 막힙니다. 첫 정책 때는 Play에 출시가 없어서 이 정책에는 `android_play` 항목이 없습니다. `android_play` 항목이 없는 동안에는 Play로 설치한 앱이 앱 안 안내 없이 PC에서 `android` 항목의 최소 버전으로, hbbs에서 `MIN`으로 거절됩니다. `policy`가 "바뀌는 것"에 그렇게 알리고, 그동안 `android`의 `min`을 올리는 정책은 `--no-play` 없이는 만들지 않습니다(T2).
 - 1.9.1의 도구로 같은 정책을 만들면 `--no-appstore`도 줍니다. iOS 항목을 새로 두거나 올리는 정책은 App Store에 나온 버전(`--appstore-live`)을 말하거나 아직 없다고 말해야 합니다(T3).
 - `--auto-after windows=none`: 1.5.1 PC에는 업데이트 기능이 없어 1.6.1은 손으로 설치하므로, 이 정책에는 무인 설치 시각을 두지 않습니다. 다만 최소 버전 아래인 1.6.0 시험 설치본 PC(내 기기 목록에 있는 설치된 PC)는 1.6.1을 강제로 설치합니다. `none`은 강제 설치를 멈추지 않습니다(5-6). 무인 설치 시각을 처음 넣은 정책은 1.7.0의 seq 3입니다(`--auto-after windows=+2d`, 2026-10-17 22:13(KST)부터). 그때 계정에 묶인 1.6.1 PC는 운영자 PC 하나였고, 사용자 결정으로 그 PC를 [지금 업데이트]로 먼저 올렸으므로 무인 설치가 실제로 도는 것은 다음 버전부터입니다. 그때부터는 이 옵션을 주지 않으면 초안을 만든 때부터 2일 뒤에 고리별로 설치를 시작합니다(게시가 늦어지면 그만큼 짧아짐).
 - seq 1의 `sign`이 보관소를 시작하고(`policy-e1-s1.json`) 1.6.1의 키 집합을 기록했습니다. 서버에 넣은 뒤(런북 8-2) 리허설(3장 5-14)을 합니다. 서버에 넣은 것은 2026-10-14 23:30쯤(KST)입니다.
@@ -197,8 +197,8 @@ hjv-release policy --prev none --server rd.example.com --release-dir build/relea
 | `--ios-valid BUILD` | 운영자가 TestFlight에서 확인한 빌드 번호(VALID, 내부 그룹에서 시험 중). `ios` 항목에 App Store 버전(`appstore`)이 있으면 선택이고, 그 빌드가 80일을 넘어도 경고만 합니다 |
 | `--appstore-live x.y.z` | 운영자가 App Store에서 확인한 버전(`store.yml ios status`의 `READY_FOR_DISTRIBUTION`). `ios` 항목의 `appstore`가 됩니다. 새 버전은 새 `latest`와 같아야 합니다. `--ios-valid`가 없으면 `--release-dir`의 그 버전 iOS 산출물로 `latest`와 `testflight_build`가 따라 오릅니다. 내리는 것은 `--relax`와 함께만 됩니다(T3) |
 | `--no-appstore` | App Store에 아직 나온 버전이 없음: `appstore`가 없는 동안 `ios`를 새로 두거나 `latest`·`min`을 올릴 때 `--appstore-live` 대신 줍니다. 출시 기록에 App Store 출시가 있으면 초안에 적히고 `sign`이 `yes`를 묻습니다. 올리지 않는 정책이나 `appstore`가 있는 항목에는 줄 수 없습니다(T3) |
-| `--play-live VERSIONCODE` | 운영자가 Play `alpha` 트랙에서 게시(completed)를 확인한 versionCode(`store.yml android status`) |
-| `--no-play` | `android_play` 항목 없이 `android`의 `min`을 올림. Play에 사용자가 없을 때만 씁니다. Play `alpha`에 테스터가 있는 동안은 쓰지 않습니다. 그런 정책이 아니면 줄 수 없습니다(T2) |
+| `--play-live VERSIONCODE` | 운영자가 Play Console의 프로덕션 트랙에서 게시(completed)를 확인한 versionCode |
+| `--no-play` | `android_play` 항목 없이 `android`의 `min`을 올림. Play에 사용자가 없을 때만 씁니다. 앱을 Google Play에서 받을 수 있는 동안은 쓰지 않습니다. 그런 정책이 아니면 줄 수 없습니다(T2) |
 | `--move-to-play`, `--no-move-to-play` | 사이드로드 Android 앱에 Play로 옮기기 안내 |
 | `--relax`, `--drop P` | 덜 요구하는 정책: 새 루트 선언(새 세대)과 함께. `--drop`은 항목을 뺌(`--relax`를 뜻함) |
 | `--revoke-key N` | 서명 키 N(1-100) 폐기: 새 루트 선언(새 세대). 루트 키 번호는 폐기하지 않습니다 |
@@ -232,7 +232,7 @@ hjv-release policy --prev none --server rd.example.com --release-dir build/relea
 
 ### 스토어 관문 (T2, T3)
 
-정책은 버전만 말하고, 스토어 설치본에는 스토어가 업데이트를 배달합니다. 그래서 스토어가 내주지 않은 버전으로 스토어 설치본을 보내거나 막는 정책을 도구가 만들지 않습니다(자동 배포 설계 3-7). 도구는 스토어를 조회하지 않습니다. 운영자가 스토어 실행의 `status`로 본 값을 옵션으로 줍니다.
+정책은 버전만 말하고, 스토어 설치본에는 스토어가 업데이트를 배달합니다. 그래서 스토어가 내주지 않은 버전으로 스토어 설치본을 보내거나 막는 정책을 도구가 만들지 않습니다(자동 배포 설계 3-7). 도구는 스토어를 조회하지 않습니다. 운영자가 본 값(Google Play는 Play Console의 프로덕션, App Store는 스토어 실행의 `status`)을 옵션으로 줍니다.
 
 | | 규칙 | 빠져나갈 길 |
 |---|---|---|
@@ -352,7 +352,7 @@ hjv-release sign --key FILE [--key FILE] [--live FILE] --out FILE DRAFT
 
 ### 5-5. 새 플랫폼 항목 (서명 키)
 
-- `android_play`는 `android`와 같은 수준으로 넣습니다(`--min android_play=<android의 min> --play-live C`). 기한 쌍은 도구가 복사합니다. Play `alpha` 트랙에 그 버전이 게시된 뒤에만 넣습니다. 더 낮게 넣거나 기한을 늦추면 완화이므로 루트 선언이 필요합니다.
+- `android_play`는 `android`와 같은 수준으로 넣습니다(`--min android_play=<android의 min> --play-live C`). 기한 쌍은 도구가 복사합니다. Google Play의 프로덕션에 그 버전이 게시된 뒤에만 넣습니다. 더 낮게 넣거나 기한을 늦추면 완화이므로 루트 선언이 필요합니다.
 - `windows`·`ios` 새 항목은 자기 유예를 받습니다(`grace_min` 0.0.0).
 
 ### 5-6. 무인 설치 비상 멈춤 (서명 키)

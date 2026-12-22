@@ -337,7 +337,7 @@ mod tests {
             "windows 1.6.1: 실행 4242 성공(.github/workflows/build.yml @ 222222222222), 소스 1111111111111111111111111111111111111111 = 태그 client-1.6.1",
             "windows 1.6.1: 패키지와 release.json이 실행 4242의 산출물과 같음(패키지 sha256 e6a39ba1c067edf949f7e2906b801d919d1f36f4fd52987d149303e5f11a8607)",
             "ios 1.6.1: 운영자가 TestFlight 빌드(263120249)를 확인함(--ios-valid, 올린 지 0일)",
-            "android_play 1.6.1: 운영자가 Play alpha 트랙의 versionCode(263122249) 게시를 확인함(--play-live)",
+            "android_play 1.6.1: 운영자가 Play 프로덕션 트랙의 versionCode(263122249) 게시를 확인함(--play-live)",
             "ios 1.9.1: 운영자가 App Store에 나온 버전(1.9.1)을 확인함(--appstore-live)",
         ])
         .unwrap();

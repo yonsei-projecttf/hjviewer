@@ -12,7 +12,7 @@
 //!   the same version (the package rule, `--withdraw-package`);
 //! - an iOS `latest` or a higher iOS `min` needs a TestFlight build the operator confirmed and
 //!   that is younger than 80 days; a Google Play `latest` or a higher `min` needs the versionCode
-//!   the operator saw released on the configured Play track (`alpha`, store.rs);
+//!   the operator saw released on Google Play's production track (store.rs);
 //! - the App Store (design 3-7 T3): a raise of the iOS `latest` or `min` names the App Store
 //!   version the operator saw handed out (`--appstore-live`, written as the entry's `appstore`)
 //!   or says it has none yet (`--no-appstore`; with an App Store release in the store record the
@@ -54,7 +54,7 @@ use std::collections::BTreeMap;
 /// What `policy` says of a draft without the Google Play entry.
 pub const NO_PLAY_ENTRY: &str =
     "android_play 항목이 없습니다: Google Play로 설치한 앱은 앱 안 안내 없이 PC에서 android 항목의 \
-     최소 버전으로, hbbs에서 MIN으로 거절됩니다. Play alpha 트랙에 게시(completed)된 뒤 --play-live로 넣으세요";
+     최소 버전으로, hbbs에서 MIN으로 거절됩니다. Play 프로덕션 트랙에 게시(completed)된 뒤 --play-live로 넣으세요";
 
 /// A TestFlight build stops working 90 days after its upload; a policy may name one younger than
 /// this.
@@ -1004,8 +1004,8 @@ impl<'a> Maker<'a> {
         Ok(())
     }
 
-    /// Google Play: the operator saw the versionCode released (completed) on the configured
-    /// Play track ([`PLAY_TRACK`]), where the store run uploads.
+    /// Google Play: the operator saw the versionCode released (completed) on the track that
+    /// counts ([`PLAY_TRACK`]).
     fn play(&mut self, before: Option<&Entry>) -> Result<Option<(Entry, bool)>, String> {
         let platform = Platform::AndroidPlay;
         let artifact = self.artifact(Built::Android);

@@ -946,7 +946,7 @@ fn google_play() {
     let now = "2026-11-10T04:00:00Z";
     let code_160: u64 = APK_160.parse().unwrap();
     let code_161: u64 = APK_161.parse().unwrap();
-    // the Play entry appears once the operator saw the release on the configured track (alpha)
+    // the Play entry appears once the operator saw the release on the production track
     let add = |code: u64, artifacts: Vec<Artifact>| {
         let mut request = req(Some(&file2), artifacts, now);
         request.play_live = Some(code);
@@ -967,7 +967,7 @@ fn google_play() {
         .draft
         .notes
         .iter()
-        .any(|n| n.contains("Play alpha 트랙의 versionCode(263102200) 게시를 확인함")));
+        .any(|n| n.contains("Play 프로덕션 트랙의 versionCode(263102200) 게시를 확인함")));
     assert!(!made3.report.iter().any(|l| l == crate::make::NO_PLAY_ENTRY));
     // a later build on the track is fine, an earlier one is not; the version needs its build
     assert!(add(code_160 + 5, f.release("1.6.0", IOS_160, APK_160)).is_ok());

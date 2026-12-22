@@ -193,7 +193,7 @@ pub struct Entry {
     pub auto_install_after: Option<i64>,
     /// Android: sideloaded apps suggest moving to Google Play.
     pub move_to_play: bool,
-    /// Google Play: the versionCode the operator saw released on the configured Play track.
+    /// Google Play: the versionCode the operator saw released on the production track.
     pub version_code: Option<u64>,
     /// iOS: the CFBundleVersion uploaded to TestFlight (`YYDDDHHMM`).
     pub testflight_build: Option<String>,
