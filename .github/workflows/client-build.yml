@@ -301,6 +301,12 @@ jobs:
           CHECK_ONLY: ${{ inputs.check_only }}
         run: python3 -I scripts/check-build-keys.py --version-file client/version.env --update-keys client/update-keys.env
 
+      # Not upstream. The versionCode of the Android packages, HJV_ANDROID_VERSION_CODE of
+      # client/version.env: a missing, odd or too large one fails here, before anything is built.
+      - name: Check the Android version code
+        if: steps.plan.outputs.android == 'true'
+        run: python3 -I scripts/android-version-code.py
+
   # upstream: bridge.yml (generate_bridge, matrix entry L21-27), called from L85-86
   generate-bridge:
     name: Bridge codegen
@@ -1547,14 +1553,6 @@ jobs:
           python3 -I release-checks/scripts/store-record.py check-build --repo "$GITHUB_REPOSITORY" --store play --version "$HJV_VERSION"
           rm -rf release-checks
 
-      # Build number = UTC time as YYDDDHHMM: it grows with every build, from any repository (the
-      # build repository too), stays below Play's 2,100,000,000 versionCode limit with Flutter's
-      # 2000 arm64 offset, and is numeric as iOS requires. Stores refuse a build number twice.
-      - name: Build number
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: echo "BUILD_NUMBER=$(date -u +%y%j%H%M)" >> "$GITHUB_ENV"
-
       # L1066-1075
       - name: Free Disk Space (Ubuntu)
         uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
@@ -1609,6 +1607,14 @@ jobs:
           repository: ${{ env.SOURCE_REPOSITORY }}
           ref: ${{ needs.preflight.outputs.source_sha }}
           persist-credentials: false
+
+      # Not upstream. The versionCode that the APK and the Play bundle both carry comes from
+      # client/version.env of this checkout, not from the clock: one more than the last one handed
+      # out (docs/ci.md, "앱 버전"). Every build has it, a check build too.
+      - name: Android version code
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 -I scripts/android-version-code.py --pin
 
       # Not upstream. The update keys and the policy floor the app pins (HJV_UPDATE_PUBKEY,
       # HJV_UPDATE_ROOT_PUBKEY, HJV_POLICY_FLOOR) come from client/update-keys.env of this checkout
@@ -1821,9 +1827,9 @@ jobs:
           mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
           cp "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" ./flutter/android/app/src/main/jniLibs/arm64-v8a/
           cp ./target/aarch64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
-          # build flutter
+          # build flutter (--split-per-abi adds 2000 to an arm64 APK's build number)
           pushd flutter
-          flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number "$BUILD_NUMBER"
+          flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number "$APK_BUILD_NUMBER"
           mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../$BUILD_NAME-android-aarch64.apk"
           popd
           mkdir -p signed-apk
@@ -1912,9 +1918,10 @@ jobs:
             flutter/assets/fonts/Pretendard-LICENSE.txt "Pretendard typeface, in the app (assets/fonts)"
 
       # Not in upstream. release.json and SHA256SUMS, as in the Windows job. The package is the APK
-      # that one of the two uploads below takes; its versionCode, the build number, is read from
-      # the APK. A debug-signed APK, which installs over no user's app, gets no release.json; nor
-      # does the Play bundle's artifact: tools/hjv-release takes one Android package of a run.
+      # that one of the two uploads below takes; its versionCode is read from the APK, and any other
+      # than client/version.env's fails the step, in every build. A debug-signed APK, which installs
+      # over no user's app, gets no release.json; nor does the Play bundle's artifact:
+      # tools/hjv-release takes one Android package of a run.
       # From 1.6.0 the step also fails an APK whose manifest lacks the in-app update or declares
       # something of the controlled side (docs/ci.md, "Android 매니페스트 확인").
       - name: Write release.json and SHA256SUMS
@@ -1926,7 +1933,7 @@ jobs:
           apk="$BUILD_NAME-android-aarch64.apk" unreleased=debug-signed
           if [ "$ANDROID_SIGNING" = true ]; then apk=$(basename "$SIGNED_APK") unreleased=; fi
           python3 -I "$GITHUB_WORKSPACE/scripts/release-info.py" --platform android --dir signed-apk --file "$apk" \
-            --unreleased "$unreleased"
+            --build "${HJV_ANDROID_VERSION_CODE:?}" --unreleased "$unreleased"
 
       # L1304-1309
       - name: Upload signed APK
@@ -1959,8 +1966,8 @@ jobs:
       # this job's release keystore. These steps run after the APK has been uploaded, so a bundle
       # failure never costs the APK. The APK build switched release signing to the debug key; the
       # bundle is built with no signing config and signed once below (jarsigner: apksigner cannot
-      # sign bundles). Its versionCode is this run's arm64 APK's: `--split-per-abi` adds 2000 for
-      # arm64 to the build number, a bundle gets the build number as given.
+      # sign bundles). Its versionCode is this run's arm64 APK's: a bundle gets the build number as
+      # given.
       # Without `play` nothing goes to Google Play: a failure of the two bundle steps then does not
       # fail the job, whose APK is fine ("Report a failed Play bundle"). With `play` it does, and in
       # a check build too, which is there to find such a failure before the release run.
@@ -1994,10 +2001,8 @@ jobs:
             exit 1
           fi
           sed -i '/^ *signingConfig signingConfigs\.debug$/d' "$gradle"
-          version_code=$((10#$BUILD_NUMBER + 2000))
-          echo "PLAY_VERSION_CODE=$version_code" >> "$GITHUB_ENV"
           pushd flutter
-          flutter build appbundle --release --target-platform android-arm64 --build-number "$version_code"
+          flutter build appbundle --release --target-platform android-arm64 --build-number "$HJV_ANDROID_VERSION_CODE"
           popd
 
       - name: Sign and check Play bundle
@@ -2096,8 +2101,9 @@ jobs:
             { echo "::error::The downloaded bundletool $BUNDLETOOL_VERSION does not have the pinned SHA-256."; exit 1; }
           bt() { java -jar "$bt_jar" "$@"; }
 
-          # 2. Manifest: package, versionCode (this run's arm64 APK's), versionName, minimum and
-          #    target SDK, the Play overlay and what Play's declarations look at (PLAY_MANIFEST above)
+          # 2. Manifest: package, versionCode (client/version.env's and this run's arm64 APK's),
+          #    versionName, minimum and target SDK, the Play overlay and what Play's declarations look
+          #    at (PLAY_MANIFEST above)
           bt validate --bundle="$aab" > "$work/validate.txt" || { cat "$work/validate.txt"; fail "bundletool validate failed"; }
           x() { bt dump manifest --bundle="$aab" --xpath="$1" 2> /dev/null | tr -d '\r\n'; }
           pkg=$(x /manifest/@package)
@@ -2113,7 +2119,7 @@ jobs:
             sed -n "s/^package: .* versionCode='\([0-9]*\)'.*/\1/p")
           echo "bundle: $pkg $vn ($vc), minSdk $msdk, targetSdk $tsdk; arm64 APK of this run: $apk_vc"
           [ "$pkg" = kr.ac.yonsei.hjviewer ] || fail "package is $pkg"
-          [ "$vc" = "$PLAY_VERSION_CODE" ] || fail "versionCode is $vc, expected $PLAY_VERSION_CODE"
+          [ "$vc" = "$HJV_ANDROID_VERSION_CODE" ] || fail "versionCode is $vc, expected $HJV_ANDROID_VERSION_CODE"
           [ "$vc" = "$apk_vc" ] || fail "versionCode $vc differs from this run's APK ($apk_vc)"
           [ "$vc" -le 2100000000 ] 2> /dev/null || fail "versionCode $vc is above Play's limit 2100000000"
           [ "$vn" = "$HJV_VERSION" ] || fail "versionName is $vn, expected $HJV_VERSION"
@@ -2284,8 +2290,9 @@ jobs:
           rm -rf release-checks
 
       # Build number = UTC time as YYDDDHHMM: it grows with every build, from any repository (the
-      # build repository too), stays below Play's 2,100,000,000 versionCode limit with Flutter's
-      # 2000 arm64 offset, and is numeric as iOS requires. Stores refuse a build number twice.
+      # build repository too), and is numeric as iOS requires. App Store Connect refuses a build
+      # number twice, and tools/hjv-release works out TestFlight's 90 days from this one, so it stays
+      # the time. The Android packages have a number of their own (client/version.env).
       - name: Build number
         shell: bash
         working-directory: ${{ github.workspace }}

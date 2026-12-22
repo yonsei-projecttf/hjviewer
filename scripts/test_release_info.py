@@ -1404,7 +1404,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_what_the_record_steps_read_is_there(self):
         """The variables the three steps' scripts read, which the tests below give them, come
-        from where the workflow sets them."""
+        from where the workflow sets them (HJV_ANDROID_VERSION_CODE: test_android_version_code.py)."""
         self.assertEqual(self.step("android", self.RECORD)["env"]["SIGNED_APK"],
                          "${{ steps.sign-apk.outputs.signedReleaseFile }}")
         self.assertEqual(self.step("android", "Sign app APK")["id"], "sign-apk")
@@ -1423,7 +1423,8 @@ class WorkflowTest(unittest.TestCase):
             tree, cwd, out = self.workspace("android")
             # what the build and the signing step leave there
             tree.put(f"{build}-android-aarch64.apk", apk(), out)
-            env = {"BUILD_NAME": build, "ANDROID_SIGNING": signing, "SIGNED_APK": ""}
+            env = {"BUILD_NAME": build, "ANDROID_SIGNING": signing, "SIGNED_APK": "",
+                   "HJV_ANDROID_VERSION_CODE": "262872251"}
             want, upload, artifact = f"{build}-android-aarch64.apk", "Upload debug-signed APK", {}
             if signing == "true":
                 want, upload = f"{build}-android-aarch64-signed.apk", "Upload signed APK"
@@ -1446,10 +1447,20 @@ class WorkflowTest(unittest.TestCase):
                 # a debug-signed APK is no release
                 self.assertFalse(os.path.exists(os.path.join(out, "release.json")))
                 self.assertIn("not for release (debug-signed)", text)
+            self.assertIn(f"{want} carries build number 262872251", text)
+            # an APK with another versionCode than client/version.env's fails every build, a check
+            # build too, and so does a job that was given none
+            for given in ("262870251", "262872252", ""):
+                for check_only in ("false", "true"):
+                    code, text = self.run_record_step(
+                        "android", tree, {**env, "HJV_ANDROID_VERSION_CODE": given, "CHECK_ONLY": check_only}, cwd)
+                    self.assertNotEqual(code, 0, text)
+                    self.assertIn(f"262872251, not {given}" if given else "HJV_ANDROID_VERSION_CODE", text)
         # a signed build whose signing step named no file fails here
         tree, cwd, out = self.workspace("android")
         tree.put(f"{build}-android-aarch64.apk", apk(), out)
-        code, text = self.run_record_step("android", tree, {"BUILD_NAME": build, "ANDROID_SIGNING": "true", "SIGNED_APK": ""}, cwd)
+        env = {"BUILD_NAME": build, "ANDROID_SIGNING": "true", "SIGNED_APK": "", "HJV_ANDROID_VERSION_CODE": "262872251"}
+        code, text = self.run_record_step("android", tree, env, cwd)
         self.assertEqual(code, 1, text)
 
     # Stand-ins for build-tools' zipalign and apksigner: each call goes to $T/calls; apksigner sign

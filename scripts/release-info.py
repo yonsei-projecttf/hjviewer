@@ -19,7 +19,9 @@ release.json is what the build says about its package:
                 must say the same.
     build       Windows: --build, the file version <version>.<run number> that
                 scripts/set-client-version.sh gave the app. Android: the APK's versionCode.
-                iOS: the IPA's CFBundleVersion. Both are read from the package itself.
+                iOS: the IPA's CFBundleVersion. Both are read from the package itself, and
+                another one than --build, when that is given, is refused: the Android job gives
+                the number of client/version.env.
     file, size, sha256
                 the package in <directory>
     source_sha  the commit this checkout is at, the source that was built
@@ -428,7 +430,8 @@ def main(argv):
     parser.add_argument("--file", required=True, help="the package's file name in that directory")
     parser.add_argument("--also", action="append", default=[], metavar="FILE",
                         help="another file of the directory that the job uploads")
-    parser.add_argument("--build", default="", help="the build number (required for windows)")
+    parser.add_argument("--build", default="",
+                        help="the build number (required for windows; a package that carries another is refused)")
     parser.add_argument("--unreleased", default="", metavar="WHY",
                         help="the package is not for release (e.g. debug-signed): no release.json")
     parser.add_argument("--version-file", default=os.path.join(ROOT, "client", "version.env"))
@@ -476,6 +479,8 @@ def main(argv):
         print(("::warning::" if actions else "warning: ") + note, flush=True)
     print(text, end="")
     print("\n".join(sums), flush=True)
+    if args.build and record["platform"] != "windows":
+        print(f"{record['file']} carries build number {record['build']}, the one this build was given", flush=True)
     if record["platform"] == "android" and android_rules_apply(record["version"]):
         print(f"the manifest has {' and '.join(ANDROID_REQUIRED)}, and nothing of the controlled side", flush=True)
     summary = [
