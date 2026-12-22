@@ -172,6 +172,13 @@ class ReuseTest(unittest.TestCase):
         self.assertNotEqual(before["client"], after["client"])
         self.assertEqual([line for line in before["client"].splitlines() if not line.startswith("values ")],
                          [line for line in after["client"].splitlines() if not line.startswith("values ")])
+        # a release's tag, whose version code the client stage compares: the tag of a lower version
+        # than this tree's, on a commit that has the same number
+        tree.git("tag", "-a", "client-0.0.1", "-m", "a release")
+        tagged = tree.inputs("server:release", "client")
+        self.assertEqual(after["server:release"], tagged["server:release"])
+        self.assertRegex(tagged["client"], r"(?m)^tool android error: .*client-0\.0\.1's")
+        self.assertNotEqual(after["client"], tagged["client"])
 
     def test_an_edit_of_a_units_code_counts_for_it_alone(self):
         # Every function of scripts/ci.sh, edited by one statement more: server:release's key changes
