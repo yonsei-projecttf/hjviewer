@@ -75,7 +75,7 @@ HJV_POLICY_FLOOR=1:0
 ## 2. 릴리스마다
 
 1. (에이전트) `client/version.env`의 버전과 Android 번호(`HJV_ANDROID_VERSION_CODE`, `docs/ci.md` "앱 버전")를 올리고, `HJV_POLICY_FLOOR`를 **서버에 걸린 정책**의 위치로 바꿉니다: `curl -s https://<서버>/api/hjv/version -o /tmp/live.json` 뒤 `hjv-release floor --live /tmp/live.json`이 그 줄을 출력합니다. 보관소에 있는 파일만 받고, 이 빌드의 키 집합(과 버전)을 보관소에 기록합니다. push하고 빌드 저장소에서 빌드합니다.
-2. (에이전트) 산출물을 `build/release-<버전>/`에 받습니다(`gh run download <실행 번호> -R <빌드 저장소> -D build/release-<버전>`). 산출물 디렉터리마다 `release.json`이 있어야 합니다(아래 "출처 확인"). 검토하고 올린 커밋에 태그 `client-<버전>`을 만듭니다.
+2. (에이전트) 산출물을 `build/release-<버전>/`에 받습니다(`gh run download <실행 번호> -R <빌드 저장소> -D build/release-<버전>`). 산출물 디렉터리마다 `release.json`이 있어야 합니다(아래 "출처 확인"). 소유자가 그 빌드를 확인한 뒤, 검토하고 올린 커밋에 태그 `client-<버전>`을 만듭니다.
 3. (에이전트) **패키지 정책**의 초안을 만듭니다: Windows와 APK(`android`). `--prev`는 보관소의 마지막 파일입니다(X11). **새 패키지가 든 초안은 빌드한 지 7일 안에 만듭니다.** `policy`가 그 실행의 산출물을 GitHub에서 직접 받아 패키지와 대조하는데, 산출물은 7일 뒤 지워집니다. 스토어(`android_play`, `ios`)는 스토어가 내준 뒤의 **스토어 정책**(7번)에서 올립니다. 스토어에 아직 없는 버전으로 `latest`를 올리면 스토어 설치본이 업데이트가 없는 스토어로 가고, `min`을 올리면 업데이트할 길 없이 막힙니다(자동 배포 설계 3-1).
 
    ```sh
