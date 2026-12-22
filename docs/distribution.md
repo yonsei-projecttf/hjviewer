@@ -19,13 +19,16 @@
 
 Apple의 App Review Guidelines 서문은 **가족이나 지인만 쓰는 앱이라면 App Store보다 Xcode 설치나 Ad Hoc 배포가 적합하다**고 안내합니다. 10명 이내의 비상업 사용에는 아래 경로가 가장 간단하고, 심사도 필요 없습니다. iPhone은 1.5.1부터 TestFlight 내부 테스트로 나눠 주고 있고, 1.6.0의 업데이트 화면도 TestFlight를 엽니다. 그래서 iPhone은 TestFlight를 권장 경로로 둡니다.
 
+그 뒤 스토어로도 나눠 주게 되었습니다. 지금 사용자가 평소에 받는 길은 iPhone·iPad는 App Store(등록되지 않은 앱, 첫 버전 1.9.4), Android는 Google Play(프로덕션)입니다. 심사 없는 경로(TestFlight 내부 테스트, APK)도 그대로 있고, 새 버전은 이 경로에 먼저 나온 뒤 스토어에는 심사가 끝나면 나옵니다.
+
 | 플랫폼 | 권장 경로 | 심사 | 필요한 것 |
 |---|---|---|---|
 | Windows | 결과물 exe를 직접 전달 | 없음 | 1.9.3까지는 서명 없음(SmartScreen 경고가 뜰 수 있음). 1.9.4부터 Azure Artifact Signing 계정과 비공개 빌드 저장소의 시크릿으로 서명함([ci.md](ci.md)의 "Windows 코드 서명"). 서명해도 평판이 쌓이기 전에는 SmartScreen 경고가 뜰 수 있고, Microsoft Store 제출에는 쓸 수 없음. 1.6.0부터 새 버전은 앱이 서버에서 받음 |
 | Android | 릴리스 서명 APK를 직접 설치(사이드로드) | 없음 | 업로드 키스토어 하나. 1.6.0부터 새 버전은 앱이 받아 설치 화면을 엶 |
 | iOS | TestFlight **내부** 테스트 | 없음 (App Store Connect 사용자 최대 100명, 빌드는 90일 뒤 만료) | Apple Developer Program, App Store Connect API 키, 앱 레코드, App Store 프로파일 ([ci.md](ci.md)의 "TestFlight 업로드"). 새 버전은 TestFlight 앱이 설치함 |
+| iOS | App Store, **등록되지 않은 앱(Unlisted)** | 버전마다 App Review. App Store의 검색과 목록에는 나오지 않고 링크로 설치하며, 업데이트는 App Store가 함 | Apple의 승인(2026-11-11에 받음). 첫 버전은 1.9.4. 심사마다 데모 계정과 데모 PC(아래 "iOS: 심사용 데모 계정"). 버전마다 할 일은 [store-release.md](store-release.md) |
 | iOS(대안) | **Ad Hoc** 서명 IPA를 등록된 iPhone에 설치 | 없음 | Apple Developer Program, 사용자 iPhone UDID 등록. 앱 안에서 업데이트할 수 없어 새 버전마다 관리자가 새 IPA를 줌 |
-| Android(대안) | Google Play **프로덕션** | 출시마다 Google 심사(보통 몇 시간, 드물게 7일 넘게). Play 스토어에서 설치하고 자동 업데이트 | Play 개발자 계정(있음). 버전마다 소유자가 Play Console에서 손으로 출시([store-release.md](store-release.md)의 "Google Play 프로덕션 출시") |
+| Android | Google Play **프로덕션** | 출시마다 Google 심사(보통 몇 시간, 드물게 7일 넘게). Play 스토어에서 설치하고 자동 업데이트 | Play 개발자 계정(있음). 버전마다 소유자가 Play Console에서 손으로 출시([store-release.md](store-release.md)의 "Google Play 프로덕션 출시") |
 
 실제 서버 값으로 만든 앱은 공개 아티팩트로 올리지 않습니다. 그래서 서명 빌드는 **비공개 빌드 저장소** `yonsei-projecttf/hjviewer-private`의 CI에서 합니다([deploy.md](deploy.md)의 "소규모 비공개 운영"). 이 워크플로는 iOS 서명과 Google Play용 AAB를 비공개 저장소에서만 만듭니다.
 
@@ -44,7 +47,7 @@ Apple의 App Review Guidelines 서문은 **가족이나 지인만 쓰는 앱이�
 - `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`: 만드는 방법은 [ci.md](ci.md)에 있습니다. 같은 키로 서명해야 앱 위에 업데이트를 설치할 수 있으므로, **키스토어를 잃어버리면 안 됩니다.** 1.6.0의 앱 안 설치도 받은 APK의 서명 인증서가 설치된 앱과 같은지 봅니다.
 - 사용자는 Android 설정에서 "출처를 알 수 없는 앱 설치"를 허용해야 합니다. 1.6.0부터 앱 안에서 업데이트하려면 HJViewer에도 허용합니다([아래](#android-파일apk로-설치한-앱)).
 
-**Android (Google Play, 대안)**
+**Android (Google Play)**
 - 위 Android 키스토어가 Play의 업로드 키입니다. 프로덕션 출시는 소유자가 손으로 하므로 새 시크릿이 없습니다.
 - 스토어 실행으로 비공개 테스트 트랙 Alpha에 올릴 때만: `PLAY_SA_EMAIL`, `PLAY_SA_PRIVATE_KEY`(Google Cloud 서비스 계정 JSON 키의 두 값). 비공개 빌드 저장소의 environment `store`에 넣습니다. 만드는 방법은 [ci.md](ci.md)의 "Google Play 업로드", 넣는 명령은 [store-release.md](store-release.md)에 있습니다. 테스터의 Google 계정 이메일도 필요합니다(휴대폰 Play 스토어에 로그인한 계정).
 - Play 앱은 Google이 만든 키로, 사이드로드 앱은 우리 키로 서명되어 서로 업데이트하지 못합니다. Play로 옮기는 휴대폰은 사이드로드 앱을 먼저 지웁니다.
@@ -1071,7 +1074,7 @@ TestFlight 빌드는 올린 지 90일이 지나면 실행되지 않습니다. 1.
 
 1. `client/version.env`의 `HJV_VERSION`과 `HJV_ANDROID_VERSION_CODE`(Android 번호)를 함께 올립니다. 버전마다 나눠 주는 빌드는 하나이고, 고친 빌드에는 더 높은 버전과 번호를 줍니다. 둘을 그대로 두는 것은 아무 데도 올리지 않은 빌드를 다시 할 때뿐입니다([ci.md](ci.md)의 "앱 버전"). `client/update-keys.env`의 `HJV_POLICY_FLOOR`를 서버에 지금 있는 정책의 위치로 바꿉니다(`hjv-release floor --live <서버에서 받은 정책 파일>`). push하고, 비공개 빌드 저장소에서 Windows·Android·iOS를 한 실행으로 함께 빌드합니다(`gh workflow run build.yml -R yonsei-projecttf/hjviewer-private`, `platforms`의 기본값 `all`). 이 빌드 실행은 아무것도 나눠 주지 않습니다. 나눠 주는 일(정책, TestFlight 내부 배포, 스토어 실행)만 소유자의 Windows 확인을 기다립니다(2026-10-27 사용자 결정).
    - 소유자가 그 실행의 Windows 설치본을 Windows에서 확인합니다(Windows 게이트. 그 실행의 Windows 설치 시험 단계도 성공이어야 함). 같은 실행의 APK도 이때 확인할 수 있습니다.
-   - 게이트를 통과하면 그 실행의 IPA를 TestFlight에 올립니다: `gh workflow run build.yml -R yonsei-projecttf/hjviewer-private -f platforms=ios -f testflight=true -f testflight_run=<빌드 실행 ID>`. 이 실행은 빌드하지 않고, 빌드 실행이 성공했는지(Dart 테스트 포함), 같은 커밋인지, IPA가 남아 있는지(7일) 본 뒤 올립니다([ci.md](ci.md)의 "실행").
+   - 게이트를 통과하면(내부 테스터가 소유자 한 사람뿐인 동안에는 게이트를 기다리지 않아도 됨: [store-release.md](store-release.md)의 "릴리스마다" 표 아래 첫 줄) 그 실행의 IPA를 TestFlight에 올립니다: `gh workflow run build.yml -R yonsei-projecttf/hjviewer-private -f platforms=ios -f testflight=true -f testflight_run=<빌드 실행 ID>`. 이 실행은 빌드하지 않고, 빌드 실행이 성공했는지(Dart 테스트 포함), 같은 커밋인지, IPA가 남아 있는지(7일) 본 뒤 올립니다([ci.md](ci.md)의 "실행").
    - 게이트를 통과하지 못하면 아무것도 나눠 주지 않습니다. 고친 빌드는 더 높은 버전과 번호로 다시 세 플랫폼을 빌드합니다.
 2. 산출물을 7일 안에 `build/release-<버전>/`에 받습니다(산출물이 7일 뒤 지워짐). 빌드한 커밋(`release.json`의 소스 커밋)에 공개 저장소 태그 `client-<버전>`을 만들고, 태그 메모에 `release.json`의 패키지마다 SHA-256을 적습니다. 3번의 출처 확인이 이 태그를 읽습니다. TestFlight에서 빌드가 VALID이고 내부 그룹에 배포됐는지 봅니다. Google Play에는 이 태그를 만든 뒤에 소유자가 그 빌드의 AAB를 프로덕션에 출시합니다([store-release.md](store-release.md)의 "Google Play 프로덕션 출시").
 3. `hjv-release policy`로 정책 초안을 만듭니다. 도구가 패키지의 출처(그 빌드 실행, 그리고 그 커밋이 태그 `client-<버전>`의 커밋인지)를 확인합니다. 태그가 없으면 초안을 만들지 않습니다. 새 Windows 버전의 무인 설치는 기본으로 초안을 만든 때부터 2일 뒤입니다(게시가 늦어지면 그만큼 짧아지므로, 늦어지면 초안을 다시 만듭니다). `publish-dir`가 서버로 보낼 디렉터리를 모읍니다. 1.9.0부터 앱은 정책의 연락처(`--contact`)를 "HJViewer 관리자: <연락처>"로 업데이트 화면, 정보, PC의 수락 창과 P2·P3에 보이므로, `--contact`에는 관리자 연락처 자체만 씁니다. 그 값은 저장소와 앱에 두지 않고 정책에만 둡니다.

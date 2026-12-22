@@ -1,5 +1,7 @@
 This app is intended for unlisted distribution.
 
+Apple approved unlisted app distribution for this app on November 11, 2026.
+
 HJViewer is a remote desktop app for Yonsei University faculty and staff: the iPhone or iPad views and controls a Windows PC that runs HJViewer for Windows, and is never viewed or controlled itself. It works only with the HJViewer server that ProjectTF, a team at Yonsei University, runs. It reaches PCs behind firewalls over HTTPS (port 443) and has its own account service (a university login, the user's own PCs, password-less connections to them when the operator turns this on, sending a wake signal to a PC through a relay device on its network). It is based on the open-source RustDesk (AGPL-3.0) and is not affiliated with it. It costs nothing and has no ads or in-app purchases.
 
 External services: the server checks portal logins with the Yonsei University SSO; public STUN servers help devices connect directly.

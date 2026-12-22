@@ -244,7 +244,7 @@ macOS와 Linux 앱은 빌드하지 않습니다.
 
 - **수동 실행**: Actions → client → Run workflow에서 `platforms`(windows / android / ios / relay / all)를 고릅니다. CLI로는 `gh workflow run client-build.yml -f platforms=android`입니다. 이 버튼은 워크플로 파일이 기본 브랜치에 있어야 나타납니다.
 - **실제 서버용 빌드**: 비공개 빌드 저장소에서 실행합니다. 새 버전은 세 플랫폼을 한 실행에서 함께 빌드합니다(2026-10-27 사용자 결정): `gh workflow run build.yml -R yonsei-projecttf/hjviewer-private`(`platforms`의 기본값 `all`, hjv-relay 포함). 빌드 실행은 아무것도 나눠 주지 않습니다. Windows·Android 패키지는 정책에 들어갈 때까지, iOS의 서명된 IPA는 아래 TestFlight 업로드 때까지 그 실행의 산출물에만 있습니다.
-- **TestFlight 업로드**: 빌드 실행은 TestFlight에 올리지 않습니다(1.9.2부터). 소유자가 그 실행의 Windows 빌드를 확인한 뒤(Windows 게이트) 그 실행의 IPA를 올리는 실행을 따로 시작합니다: `gh workflow run build.yml -R yonsei-projecttf/hjviewer-private -f platforms=ios -f testflight=true -f testflight_run=<빌드 실행 ID>`. ID는 실행 페이지 주소 `…/actions/runs/<ID>`의 숫자입니다.
+- **TestFlight 업로드**: 빌드 실행은 TestFlight에 올리지 않습니다(1.9.2부터). 소유자가 그 실행의 Windows 빌드를 확인한 뒤(Windows 게이트. 내부 테스터가 소유자 한 사람뿐인 동안의 예외는 [store-release.md](store-release.md)의 "릴리스마다" 표 아래 첫 줄) 그 실행의 IPA를 올리는 실행을 따로 시작합니다: `gh workflow run build.yml -R yonsei-projecttf/hjviewer-private -f platforms=ios -f testflight=true -f testflight_run=<빌드 실행 ID>`. ID는 실행 페이지 주소 `…/actions/runs/<ID>`의 숫자입니다.
   - 이 실행은 아무것도 빌드하지 않습니다. TestFlight upload 잡이 먼저 출시 기록, 그 빌드 실행(`build.yml`의 성공한 실행이고 같은 소스 커밋으로 이 워크플로를 불렀는지, 그 실행 커밋의 `build.yml` 모양, IPA 산출물이 남아 있는지: `scripts/store-record.py check-run --store appstore`, `hjv-release`의 출처 규칙), App Store Connect에 이 버전의 빌드가 없는지를 봅니다. 그다음 IPA를 받아 `SHA256SUMS`, `release.json`(이 IPA, 버전, 소스 커밋, 실행), IPA 안의 프로파일(App Store용인지)을 확인하고 올립니다.
   - 빌드 실행이 성공으로 끝나야 하므로(Dart 테스트 포함), 잡이 하나라도 실패한 실행의 빌드는 TestFlight에 가지 않습니다. IPA는 7일 뒤 지워지므로 그 안에 올립니다.
   - `testflight=true`는 `platforms=ios`와 `testflight_run`이 함께일 때만 받습니다. 비공개 저장소, App Store 프로파일로 서명한 빌드 실행, 아래의 App Store Connect 시크릿이 필요합니다. 업로드 키는 이 잡의 두 단계에만 갑니다.
@@ -800,7 +800,7 @@ gh secret set IOS_TEAM_ID -R yonsei-projecttf/hjviewer-private --body ABCDE12345
 
 **보안**
 
-- 서명할 수 있는 것은 빌드 저장소의 `main`에서 시작한 실행이 받는 GitHub OIDC 토큰뿐이고, 관리 ID가 가진 것은 인증서 프로필 하나의 서명 역할뿐입니다. 서명 키는 Azure 밖으로 나오지 않습니다. 서명한 기록은 Azure의 그 계정 쪽에 남습니다.
+- 서명할 수 있는 것은 빌드 저장소의 `main`에서 시작한 실행이 받는 GitHub OIDC 토큰뿐이고, 관리 ID가 가진 것은 서명 역할(Artifact Signing Certificate Profile Signer) 하나뿐입니다. 2026-11-12부터 그 역할은 서명 계정의 범위와 인증서 프로필의 범위 두 곳에 있습니다(계정의 범위에 먼저 주었고, 그것만으로는 모자라 프로필의 범위에도 줌: 위 4번). 서명 키는 Azure 밖으로 나오지 않습니다. 서명한 기록은 Azure의 그 계정 쪽에 남습니다.
 - 앱의 서드파티 빌드 코드(cargo의 빌드 스크립트, Flutter, vcpkg)는 `id-token`이 없는 Windows x64 잡에서 돕니다(위 "세 잡으로 나눈 까닭과 흐름"). 서명 잡에서도 `id-token: write`는 잡 단위라, 그 잡에 남은 서드파티 코드(pip가 받는 `brotli`, 패커 크레이트의 빌드 스크립트)는 토큰을 요청할 수 있습니다. 이것은 받아들였습니다. 1.9.5부터 `brotli`는 `libs/portable/requirements.txt`가 판(1.2.1)과 휠의 SHA-256으로 고정하므로(upstream #17407, 클라이언트 0209), PyPI의 그 패키지가 바뀌어도 다른 파일은 설치되지 않습니다. Azure CLI의 로그인은 서명 단계 바로 앞에서 하고 바로 뒤에 지웁니다(실패해도). pip와 cargo는 1회차의 로그아웃 뒤에 돕니다.
 - 서명 잡은 받은 앱 폴더를 빌드 잡이 올린 목록과 바이트까지 대조한 뒤에만 서명합니다. 같은 실행의 아티팩트는 올린 뒤 바뀌지 않으므로, 빌드 잡이 만든 폴더 그대로입니다.
 - 액션은 40자리 SHA로 고정합니다: `azure/login` v3.1.0(a641126), `Azure/artifact-signing-action` v2.0.0(c7ab2a8). 서명 액션은 실행마다 PSGallery의 `ArtifactSigning` 모듈 0.1.8과 nuget.org의 signtool·서명 클라이언트를 판을 정해 받습니다(해시 고정은 없음). 그 액션의 의존성 캐시는 끕니다(그 저장소의 main도 기본값을 껐음: 캐시는 보안 경계가 아님).

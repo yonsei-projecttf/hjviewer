@@ -190,30 +190,23 @@ class StoreTextTest(unittest.TestCase):
         permission = "The university's written permission to use its name and its SSO login is attached."
         login_48 = ("Login uses their existing university portal accounts (education accounts, guideline 4.8); "
                     "the app has no sign-up.")
-        approved = "Apple approved unlisted app distribution for this app on <date>."
-        longest_date = "September 30, 2026"  # store/README.md: the date in English, at its longest
-        for text in (permission, approved, f"`{longest_date}`",
-                     "The screenshot of the My PCs list and the attached video show"):
+        # Apple approved on 2026-11-11: the template's second paragraph since 2026-12-23
+        approved = "Apple approved unlisted app distribution for this app on November 11, 2026."
+        for text in (permission, "The screenshot of the My PCs list and the attached video show"):
             self.assertIn(text, guide + notes, text)
+        self.assertEqual(notes.split("\n\n")[:2], [UNLISTED, approved])
+        self.assertIn(f"`{approved}`", guide)
         self.assertEqual(notes.count(login_48), 1, "the 4.8 wording is the notes' own since 2026-10-28")
 
         def with_permission(text):
             paragraphs = text.split("\n\n")
-            self.assertEqual(paragraphs[0], UNLISTED)
-            paragraphs[1] += " " + permission
+            self.assertEqual(paragraphs[:2], [UNLISTED, approved])
+            # at the end of the paragraph that says what the app is, the third one
+            self.assertTrue(paragraphs[2].startswith("HJViewer is a remote desktop app"))
+            paragraphs[2] += " " + permission
             return "\n\n".join(paragraphs)
 
-        def with_approval(text):
-            paragraphs = text.split("\n\n")
-            self.assertEqual(paragraphs[0], UNLISTED)
-            # after Apple's approval: a paragraph of its own right after Apple's unlisted sentence
-            paragraphs.insert(1, approved.replace("<date>", longest_date))
-            return "\n\n".join(paragraphs)
-
-        def with_both(text):
-            return with_approval(with_permission(text))
-
-        self.assertLessEqual(self.worst_size(copy, with_both(notes)), cst.REVIEW_NOTES_BYTES)
+        self.assertLessEqual(self.worst_size(copy, with_permission(notes)), cst.REVIEW_NOTES_BYTES)
         self.assertEqual(cst.PC_PASSWORD_MAX, 32, "store/README.md and the store run say 32 bytes")
 
         # the variants for a submission by hand (store/README.md), their <...> at the worst case, fit
@@ -249,37 +242,31 @@ class StoreTextTest(unittest.TestCase):
             for old, new in (pair for change in changes for pair in change):
                 text = text.replace(old, new)
             paragraphs = text.split("\n\n")
-            if tested_on:  # at the end of the third paragraph, External services
-                self.assertTrue(paragraphs[2].startswith("External services:"))
-                paragraphs[2] += tested
+            if tested_on:  # at the end of the fourth paragraph, External services
+                self.assertTrue(paragraphs[3].startswith("External services:"))
+                paragraphs[3] += tested
             text = "\n\n".join(paragraphs)
             for name, value in worst.items():
                 text = text.replace(name, value)
             return text
 
-        # 1.9.2's submission by hand: the one-PC template without the video and with the devices
-        # tested on, also once Apple has approved (3805 and 3885 bytes on 2026-10-29). No permission
-        # sentence: the owner decided on 2026-10-29 to attach neither a written permission nor a video
+        # a submission by hand: the one-PC template without the video and with the devices tested
+        # on (3884 bytes with Apple's approval in the template; 3805 without it on 2026-10-29). No
+        # permission sentence: the owner decided on 2026-10-29 to attach neither a written permission
+        # nor a video
         self.assertLessEqual(self.worst_size(copy, hand(notes, no_video, tested_on=True)), cst.REVIEW_NOTES_BYTES)
-        self.assertLessEqual(self.worst_size(copy, with_approval(hand(notes, no_video, tested_on=True))),
-                             cst.REVIEW_NOTES_BYTES)
-        # 1.9.2 as it went in on 2026-10-29: the demo PC signed in, without the video and without
-        # Tested on (3884 bytes; 3964 with it); once Apple has approved, Tested on goes (4044 with
-        # it, 3964 without)
+        # the demo PC signed in, as 1.9.2 went in on 2026-10-29, without the video: with Apple's
+        # approval in the template Tested on goes (4043 bytes with it, 3963 without)
         def filled(text):
             return cst.notes_bytes(cst.fill(text, {"DEMO_PC_ID": "x" * cst.PC_ID_MAX,
                                                     "DEMO_PC_PASSWORD": "x" * cst.PC_PASSWORD_MAX}))
 
-        self.assertLessEqual(self.worst_size(copy, hand(notes, no_video, signed_in, tested_on=True)),
-                             cst.REVIEW_NOTES_BYTES)
         self.assertLessEqual(self.worst_size(copy, hand(notes, no_video, signed_in)), cst.REVIEW_NOTES_BYTES)
-        self.assertGreater(filled(with_approval(hand(notes, no_video, signed_in, tested_on=True))),
+        self.assertGreater(filled(hand(notes, no_video, signed_in, tested_on=True)),
                            cst.REVIEW_NOTES_BYTES, "store/README.md: with Apple's approval, Tested on goes")
-        self.assertLessEqual(self.worst_size(copy, with_approval(hand(notes, no_video, signed_in))),
-                             cst.REVIEW_NOTES_BYTES)
         # the longest two-PC form store/README.md says fits: two PCs, the university's permission
-        # and Apple's approval, without Tested on (3989 bytes on 2026-10-29)
-        self.assertLessEqual(self.worst_size(copy, with_both(hand(notes, two_pcs))),
+        # and Apple's approval, without Tested on (3988 bytes)
+        self.assertLessEqual(self.worst_size(copy, with_permission(hand(notes, two_pcs))),
                              cst.REVIEW_NOTES_BYTES)
 
     def test_the_review_notes_placeholders(self):
