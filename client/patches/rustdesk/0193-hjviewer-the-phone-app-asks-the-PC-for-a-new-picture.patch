@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ysfaculty <haejin.cho@yonsei.ac.kr>
 Date: Wed, 11 Nov 2026 23:47:18 +0900
-Subject: [PATCH 193/194] hjviewer: the phone app asks the PC for a new picture
+Subject: [PATCH 193/259] hjviewer: the phone app asks the PC for a new picture
  once, a few seconds after the first
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

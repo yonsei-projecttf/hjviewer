@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:29:10 +0900
+Subject: [PATCH 241/259] hjviewer: a phone's session holds one monitor, so the
+ picture comes back after a lost link
+
+What the user saw: the phone showed the PC's second monitor, the network went away for a while,
+the app connected again by itself, and the page stayed dark.
+
+Why: the core keeps a list of the monitors that a window shows. A switch sets it, and
+session_set_size (src/flutter.rs) adds to it. After a reconnect the PC begins with its main
+monitor and the app sets the size of that one, so the list held two. The soft renderer, the only
+one on a phone, sends a window with two monitors nothing (on_rgba_soft_render). So the first
+picture never came, and neither did the refresh that a phone asks for a moment after it.
+
+What changes: on Android and iOS the monitor whose size the app sets takes the place of the one
+before (window_sets in src/flutter/hjv_picture.rs); a phone shows one at a time. And the soft
+renderer tells a window only of frames of a monitor that the window shows: right after a
+reconnect frames of both monitors come, and the last one drawn must not be of the monitor that
+the app has just left. A window that has set no monitor yet gets every frame, as before.
+
+Left alone: the list of a desktop window, which can hold several monitors, and texture
+rendering.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/flutter.rs             |  3 +++
+ src/flutter/hjv_picture.rs | 12 ++++++++----
+ 2 files changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/src/flutter.rs b/src/flutter.rs
+index 9d1f75c..d66a080 100644
+--- a/src/flutter.rs
++++ b/src/flutter.rs
+@@ -1216,6 +1216,9 @@ impl FlutterHandler {
+                     continue;
+                 }
+             }
++            if !hjv_picture::shows(h, display) {
++                continue;
++            }
+             if let Some(stream) = &h.event_stream {
+                 stream.add(EventToUI::Rgba(display));
+                 is_sent = true;
+diff --git a/src/flutter/hjv_picture.rs b/src/flutter/hjv_picture.rs
+index 29f03aa..7978b36 100644
+--- a/src/flutter/hjv_picture.rs
++++ b/src/flutter/hjv_picture.rs
+@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
+ pub(super) fn size_check(handler: &FlutterHandler, display: usize, rgba: &scrap::ImageRgb) {
+     for (id, h) in handler.session_handlers.read().unwrap().iter() {
+         // a window that left the display keeps the size it had for it
+-        if !h.displays.is_empty() && !h.displays.contains(&display) {
++        if !shows(h, display) {
+             continue;
+         }
+         let expects = h
+@@ -144,9 +144,13 @@ pub(super) fn given_back(handler: &FlutterHandler, display: usize) {
+     }
+ }
+ 
+-/// The app's window sets the size it expects of a display (session_set_size): the log keeps each
+-/// change of it.
+-pub(super) fn window_sets(h: &SessionHandler, display: usize, width: usize, height: usize) {
++/// The app's window sets the size it expects of a display (session_set_size), before the display
++/// joins the window's list. A phone shows one monitor at a time, so this one takes the place of the
++/// one before: with two in the list the soft renderer sends the window nothing
++/// (on_rgba_soft_render). And the log keeps each change of the expected size.
++pub(super) fn window_sets(h: &mut SessionHandler, display: usize, width: usize, height: usize) {
++    #[cfg(any(target_os = "android", target_os = "ios"))]
++    h.displays.clear();
+     let before = h
+         .renderer
+         .map_display_sessions

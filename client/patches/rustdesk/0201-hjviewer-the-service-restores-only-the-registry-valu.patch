@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:39:47 +0900
+Subject: [PATCH 201/259] hjviewer: the service restores only the registry
+ value privacy mode 2 noted (CVE-2026-131827)
+
+Privacy mode 2 notes in the option reg_recovery which registry value it changed. The
+--server process (SYSTEM on an installed PC) reads that option at every start and when the
+mode ends, and wrote the old value back to whatever path and name it held. The option can be
+set like any other, and the PC does not have to use privacy mode 2 for this: a program of
+the signed-in user that reached our main pipe could have SYSTEM change any existing value
+under HKEY_LOCAL_MACHINE. Only the value "Recent" of one entry under
+GraphicsDrivers\Connectivity is accepted now, which is all our code ever notes.
+
+This is the vendor's fix for CVE-2026-131827 / ZDI-26-1080 (reg_recovery, missing
+authorization, local privilege escalation; published 2026-11-24).
+
+Backported from rustdesk/rustdesk 3e953e886a874956d8351d6c25e340ea82dd2343 (fix: win, reg update, check (#17040)), by fufesou.
+Upstream's diff unchanged. Its two tests are Windows only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/platform/windows.rs | 57 ++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 56 insertions(+), 1 deletion(-)
+
+diff --git a/src/platform/windows.rs b/src/platform/windows.rs
+index d454b73..90a394e 100644
+--- a/src/platform/windows.rs
++++ b/src/platform/windows.rs
+@@ -4355,7 +4355,7 @@ pub fn try_set_window_foreground(window: HWND) {
+ }
+ 
+ pub mod reg_display_settings {
+-    use hbb_common::ResultType;
++    use hbb_common::{bail, ResultType};
+     use serde_derive::{Deserialize, Serialize};
+     use std::collections::HashMap;
+     use winreg::{enums::*, RegValue};
+@@ -4419,6 +4419,7 @@ pub mod reg_display_settings {
+     }
+ 
+     pub fn restore_reg_connectivity(reg_recovery: RegRecovery, force: bool) -> ResultType<()> {
++        connectivity_subkey(&reg_recovery)?;
+         let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
+         let reg_item = hklm.open_subkey_with_flags(&reg_recovery.path, KEY_READ | KEY_WRITE)?;
+         if !force {
+@@ -4460,6 +4461,60 @@ pub mod reg_display_settings {
+             _ => RegType::REG_NONE,
+         }
+     }
++
++    fn connectivity_subkey(recovery: &RegRecovery) -> ResultType<&str> {
++        let prefix = format!("{}\\{}\\", REG_GRAPHICS_DRIVERS_PATH, REG_CONNECTIVITY_PATH);
++        let Some(subkey) = recovery.path.strip_prefix(&prefix) else {
++            bail!("Invalid display connectivity recovery target");
++        };
++        if recovery.key != "Recent"
++            || subkey.is_empty()
++            || matches!(subkey, "." | "..")
++            || subkey.chars().any(|c| matches!(c, '\\' | '/' | '\0'))
++        {
++            bail!("Invalid display connectivity recovery target");
++        }
++        Ok(subkey)
++    }
++
++    #[cfg(test)]
++    mod tests {
++        use super::*;
++        use winreg::types::ToRegValue;
++
++        #[test]
++        fn registry_recovery_rejects_external_targets_before_access() {
++            for force in [false, true] {
++                let recovery = RegRecovery {
++                    path: format!("SOFTWARE\\RustDesk\\{}", uuid::Uuid::new_v4()),
++                    key: "Recent".to_owned(),
++                    old: (vec![0x22; 4], RegType::REG_DWORD as isize),
++                    new: (vec![0x11; 4], RegType::REG_DWORD as isize),
++                };
++                let error = restore_reg_connectivity(recovery, force).unwrap_err();
++                assert_eq!(
++                    error.to_string(),
++                    "Invalid display connectivity recovery target"
++                );
++            }
++        }
++
++        #[test]
++        fn registry_recovery_accepts_display_changes() {
++            let connectivity = |value: &str| {
++                HashMap::from([(
++                    "monitor".to_owned(),
++                    HashMap::from([("Recent".to_owned(), value.to_reg_value())]),
++                )])
++            };
++            let recovery = diff_recent_connectivity(
++                connectivity("before"),
++                connectivity("after-layout-change"),
++            )
++            .unwrap();
++            assert_eq!(connectivity_subkey(&recovery).unwrap(), "monitor");
++        }
++    }
+ }
+ 
+ pub fn get_printer_names() -> ResultType<Vec<String>> {

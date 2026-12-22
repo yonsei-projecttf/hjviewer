@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:04:16 +0900
+Subject: [PATCH 206/259] hjviewer: no second "waiting for image" box is left
+ over the picture
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The box "연결됨, 화면을 기다리는 중..." could be shown twice for one connection: a PC with
+several Windows sessions whose remembered one is picked automatically; first reported after
+an iPhone app came back from the background. The second box took the tag of the first, which
+then could never be closed: it lay over the picture and swallowed every tap. The box of the
+same tag is now closed before a new one is shown.
+
+Backported from rustdesk/rustdesk 805b5a5a23b6a38fdd176ce0d1cd242c8053321b (fix(flutter): leave no orphan "waiting for image" dialog on reconnect (#17357)), by rustdesk.
+Against upstream's diff: model.dart unchanged; the test's stand-in bridge answers two more
+calls our tree makes (mainIsOptionFixed, mainGetOptionSync).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/models/model.dart                 |  2 +
+ .../test/waiting_for_image_dialog_test.dart   | 74 +++++++++++++++++++
+ 2 files changed, 76 insertions(+)
+ create mode 100644 flutter/test/waiting_for_image_dialog_test.dart
+
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index 59ff0c0..7b8de95 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -1198,6 +1198,8 @@ class FfiModel with ChangeNotifier {
+     }
+ 
+     if (waitForFirstImage.isFalse) return;
++    // A second show under the same tag would orphan the first overlay: no dismiss can reach it.
++    clearWaitingForImage(dialogManager, sessionId);
+     dialogManager.show(
+       (setState, close, context) => CustomAlertDialog(
+           title: null,
+diff --git a/flutter/test/waiting_for_image_dialog_test.dart b/flutter/test/waiting_for_image_dialog_test.dart
+new file mode 100644
+index 0000000..3473abc
+--- /dev/null
++++ b/flutter/test/waiting_for_image_dialog_test.dart
+@@ -0,0 +1,74 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_hbb/common.dart';
++import 'package:flutter_hbb/consts.dart';
++import 'package:flutter_hbb/generated_bridge.dart';
++import 'package:flutter_hbb/models/platform_model.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++class _Binding extends Fake implements RustdeskImpl {
++  @override
++  String translate(
++          {required String name, required String locale, dynamic hint}) =>
++      name;
++
++  @override
++  String mainGetLocalOption({required String key, dynamic hint}) => '';
++
++  @override
++  String getLocalFlutterOption({required String k, dynamic hint}) => '';
++
++  @override
++  bool mainIsOptionFixed({required String key, dynamic hint}) => false;
++
++  @override
++  String mainGetOptionSync({required String key, dynamic hint}) => '';
++
++  @override
++  bool isDisableAb({dynamic hint}) => false;
++
++  @override
++  bool isDisableAccount({dynamic hint}) => false;
++
++  @override
++  bool isDisableGroupPanel({dynamic hint}) => false;
++
++  @override
++  Future<void> sessionOnWaitingForImageDialogShow(
++      {required SessionID sessionId, dynamic hint}) async {}
++
++  @override
++  Future<void> sessionInputOsPassword(
++      {required SessionID sessionId,
++      required String value,
++      dynamic hint}) async {}
++}
++
++void main() {
++  setUpAll(() async {
++    isTest = true;
++    platformFFI.setBindingForTesting(_Binding());
++    await initGlobalFFI();
++  });
++
++  // A reconnect to an already selected Windows session reports the wait twice.
++  testWidgets('no waiting dialog is left after a repeated wait is dismissed',
++      (tester) async {
++    await tester.pumpWidget(MaterialApp(
++      navigatorKey: globalKey,
++      home: const Scaffold(),
++    ));
++    final model = gFFI.ffiModel;
++    model.waitForFirstImage.value = true;
++    for (var i = 0; i < 2; i++) {
++      model.showConnectedWaitingForImage(gFFI.dialogManager, gFFI.sessionId,
++          'success', 'Successful', kMsgboxTextWaitingForImage);
++    }
++    await tester.pump();
++    expect(find.text(kMsgboxTextWaitingForImage), findsWidgets);
++
++    // Both the first frame and leaving the remote page end in dismissAll().
++    gFFI.dialogManager.dismissAll();
++    await tester.pump(const Duration(seconds: 2));
++    expect(find.text(kMsgboxTextWaitingForImage), findsNothing);
++  });
++}

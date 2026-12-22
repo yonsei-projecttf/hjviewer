@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ysfaculty <haejin.cho@yonsei.ac.kr>
 Date: Wed, 11 Nov 2026 23:20:36 +0900
-Subject: [PATCH 191/194] hjviewer: review fixes for the wait on a refused
+Subject: [PATCH 191/259] hjviewer: review fixes for the wait on a refused
  connection window's pipe
 
 What could happen: when the --server found the connection window's pipe

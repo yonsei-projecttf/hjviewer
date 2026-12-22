@@ -97,6 +97,7 @@ upstream/rustdesk/Cargo.lock         event-listener      5.3.1              RUST
 upstream/rustdesk/Cargo.lock         git2                0.16.1             RUSTSEC-2026-0008
 upstream/rustdesk/Cargo.lock         git2                0.16.1             RUSTSEC-2026-0183
 upstream/rustdesk/Cargo.lock         git2                0.16.1             RUSTSEC-2026-0184
+upstream/rustdesk/Cargo.lock         git2                0.16.1             RUSTSEC-2026-0706
 upstream/rustdesk/Cargo.lock         glib                0.18.5             RUSTSEC-2024-0429
 upstream/rustdesk/Cargo.lock         humantime           2.1.0              RUSTSEC-2026-0542
 upstream/rustdesk/Cargo.lock         idna                0.5.0              RUSTSEC-2024-0421
@@ -161,15 +162,5 @@ upstream/rustdesk/Cargo.lock         users               0.11.0             RUST
 upstream/rustdesk/Cargo.lock         users               0.11.0             RUSTSEC-2025-0040
 upstream/rustdesk/Cargo.lock         webpki-root-certs   1.0.3              RUSTSEC-2026-0383
 upstream/rustdesk/Cargo.lock         zbus_names          2.6.1              RUSTSEC-2026-0371
-upstream/rustdesk/Cargo.lock         zstd-safe           7.1.0              RUSTSEC-2026-0395
-upstream/rustdesk/Cargo.lock         zstd-safe           7.1.0              RUSTSEC-2026-0397
-upstream/rustdesk/Cargo.lock         zstd-safe           7.1.0              RUSTSEC-2026-0399
-upstream/rustdesk/Cargo.lock         zstd-safe           7.1.0              RUSTSEC-2026-0400
-upstream/rustdesk/Cargo.lock         zstd-safe           7.1.0              RUSTSEC-2026-0401
-upstream/rustdesk/Cargo.lock         zstd-safe           7.1.0              RUSTSEC-2026-0402
-upstream/rustdesk/Cargo.lock         zstd-safe           7.1.0              RUSTSEC-2026-0403
-upstream/rustdesk/Cargo.lock         zstd-safe           7.1.0              RUSTSEC-2026-0404
-upstream/rustdesk/Cargo.lock         zstd-safe           7.1.0              RUSTSEC-2026-0406
-upstream/rustdesk/Cargo.lock         zstd-sys            2.0.11+zstd.1.5.6  RUSTSEC-2026-0410
 upstream/rustdesk/Cargo.lock         zvariant            3.15.2             RUSTSEC-2026-0370
 upstream/rustdesk/Cargo.lock         zvariant_derive     3.15.2             RUSTSEC-2026-0372

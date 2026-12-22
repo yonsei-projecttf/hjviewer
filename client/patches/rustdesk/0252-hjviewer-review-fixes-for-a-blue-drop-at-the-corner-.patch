@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 02:22:41 +0900
+Subject: [PATCH 252/259] hjviewer: review fixes for a blue drop at the corner
+ of the Android remote page
+
+The characters that fill the hidden field have no width, so Flutter takes its
+caret for visible inside the 0x0 field: the caret's handle showed at the top
+left corner of the page from each opening of the keyboard to the first key,
+and a tap on it opened "Paste / Select all" over the key bar. On Android the
+field has no handle and no menu now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index 9374994..6847cbf 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -1115,6 +1115,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+                       focusNode: _mobileFocusNode,
+                       maxLines: null,
+                       controller: _textController,
++                      // Android: the filler has no width, so the caret's
++                      // handle showed at the corner of the page.
++                      selectionControls:
++                          isAndroid ? emptyTextSelectionControls : null,
+                       // trick way to make backspace work always
+                       keyboardType: TextInputType.multiline,
+                       // `onChanged` may be called depending on the input method if this widget is wrapped in

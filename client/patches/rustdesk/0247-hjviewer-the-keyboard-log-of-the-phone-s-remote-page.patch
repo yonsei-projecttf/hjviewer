@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 20:52:22 +0900
+Subject: [PATCH 247/259] hjviewer: the keyboard log of the phone's remote page
+ also works on Android
+
+A long press on the keyboard button starts it. It stays in memory and leaves
+the phone only when the user copies it. On Android it holds the field's
+values, the keys of the soft keyboard and what was sent to the PC.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart | 16 +++++++++++-----
+ flutter/lib/models/soft_keyboard_log.dart | 15 ++++++++++-----
+ flutter/test/soft_keyboard_log_test.dart  |  8 ++++++++
+ 3 files changed, 29 insertions(+), 10 deletions(-)
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index baf3a16..04c4950 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -546,6 +546,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   // keyboard built on a text from before a start-over is dropped.
+   void _mirrorSoftKeyboard() {
+     final value = _textController.value;
++    _softKeyboardLog.value(value, describe: describeSoftKeyboardMirrorValue);
+     if (!mounted || !inputModel.keyboardInputAllowed) return;
+     if (_softKeyboardMirror.isStale(value.text)) {
+       _softKeyboardLog.note('stale');
+@@ -614,6 +615,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   KeyEventResult? _softKeyboardKey(KeyEvent e) {
+     if (!_showEdit || !_mobileFocusNode.hasFocus) return null;
+     if (!isSoftKeyboardKey(e.physicalKey.usbHidUsage)) return null;
++    if (e is KeyDownEvent && _softKeyboardLog.on) {
++      _softKeyboardLog.note('key ${e.logicalKey.keyLabel}');
++    }
+     final keyboard = HardwareKeyboard.instance;
+     if (keyboard.isControlPressed ||
+         keyboard.isAltPressed ||
+@@ -754,7 +758,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     });
+   }
+ 
+-  // Diagnostics for the iOS keyboard: a long press on the keyboard button
++  // Diagnostics for the phone's keyboard: a long press on the keyboard button
+   // starts the keyboard log, the next one shows it to copy.
+   void _onKeyboardButtonLongPress() {
+     if (!_softKeyboardLog.on) {
+@@ -952,8 +956,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+                       : gFFI.ffiModel.isPeerAndroid
+                           ? [
+                               GestureDetector(
+-                                onLongPress:
+-                                    isIOS ? _onKeyboardButtonLongPress : null,
++                                onLongPress: isIOS || isAndroid
++                                    ? _onKeyboardButtonLongPress
++                                    : null,
+                                 // a name without a tooltip, which would take the long press
+                                 child: Semantics(
+                                   label: hjvLabels.keyboard,
+@@ -973,8 +978,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+                             ]
+                           : [
+                               GestureDetector(
+-                                onLongPress:
+-                                    isIOS ? _onKeyboardButtonLongPress : null,
++                                onLongPress: isIOS || isAndroid
++                                    ? _onKeyboardButtonLongPress
++                                    : null,
+                                 // a name without a tooltip, which would take the long press
+                                 child: Semantics(
+                                   label: hjvLabels.keyboard,
+diff --git a/flutter/lib/models/soft_keyboard_log.dart b/flutter/lib/models/soft_keyboard_log.dart
+index 1443f14..e94c2bf 100644
+--- a/flutter/lib/models/soft_keyboard_log.dart
++++ b/flutter/lib/models/soft_keyboard_log.dart
+@@ -30,11 +30,11 @@ String describeSoftKeyboardValue(TextEditingValue value, {int maxTail = 24}) {
+   return 'F$filler ${jsonEncode(shown)} sel $sel comp $composing';
+ }
+ 
+-/// An opt-in record of the hidden iOS field: each change, and the edit sent
+-/// for it, to see what a keyboard does on a device. In memory only and only
++/// An opt-in record of the hidden field: each change, and the edit sent for
++/// it, to see what a keyboard does on a device. In memory only and only
+ /// while on; it holds what was typed.
+ class SoftKeyboardLog {
+-  SoftKeyboardLog({this.capacity = 60});
++  SoftKeyboardLog({this.capacity = 400});
+ 
+   final int capacity;
+   final _lines = Queue<String>();
+@@ -56,8 +56,13 @@ class SoftKeyboardLog {
+     _lines.clear();
+   }
+ 
+-  void value(TextEditingValue value) =>
+-      _add('v ${describeSoftKeyboardValue(value)}');
++  /// [describe]: the field of soft_keyboard_mirror.dart has another filler
++  /// (describeSoftKeyboardMirrorValue).
++  void value(TextEditingValue value,
++      {String Function(TextEditingValue) describe =
++          describeSoftKeyboardValue}) {
++    if (on) _add('v ${describe(value)}');
++  }
+ 
+   void edit(SoftKeyboardEdit? edit, {bool hotkey = false}) => _add(edit == null
+       ? '> wait'
+diff --git a/flutter/test/soft_keyboard_log_test.dart b/flutter/test/soft_keyboard_log_test.dart
+index c135682..a6c7532 100644
+--- a/flutter/test/soft_keyboard_log_test.dart
++++ b/flutter/test/soft_keyboard_log_test.dart
+@@ -1,5 +1,6 @@
+ import 'package:flutter/services.dart';
+ import 'package:flutter_hbb/models/soft_keyboard_log.dart';
++import 'package:flutter_hbb/models/soft_keyboard_mirror.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ 
+ void main() {
+@@ -18,6 +19,13 @@ void main() {
+         r'F1024 "…ef\n" sel - comp -');
+   });
+ 
++  test('a value of the mirror field in short', () {
++    final log = SoftKeyboardLog()..start();
++    log.value(TextEditingValue(text: '${SoftKeyboardMirror().fieldText}한'),
++        describe: describeSoftKeyboardMirrorValue);
++    expect(log.text, endsWith('v G1 F1024 "한" sel - comp -'));
++  });
++
+   test('records only while on and keeps the last lines', () {
+     final log = SoftKeyboardLog(capacity: 2);
+     log.value(TextEditingValue(text: filler));

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ysfaculty <haejin.cho@yonsei.ac.kr>
 Date: Wed, 11 Nov 2026 23:02:54 +0900
-Subject: [PATCH 187/194] hjviewer: review fixes for the key bar's Backspace
+Subject: [PATCH 187/259] hjviewer: review fixes for the key bar's Backspace
  with pinyin or kana
 
 With a Chinese or Japanese keyboard composing (pinyin or kana not yet

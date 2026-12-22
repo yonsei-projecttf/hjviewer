@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 00:56:00 +0900
+Subject: [PATCH 242/259] hjviewer: a first picture that comes during the login
+ is not waited for a second time
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+What the user could see: a window of the Windows app showed the PC's picture, and since the
+commits before this one the right picture, but the mouse did not reach the PC until 새로 고침 or
+a switch to another monitor and back. Seen in the lab only, where the order below was forced;
+1.9.4 takes the same road.
+
+Why: handlePeerInfo (flutter/lib/models/model.dart) waits for an option of the session in the
+middle of the login answer (sessionGetOption for the touch mode, when the device has no choice
+of its own yet) and sets waitForFirstImage after that wait. When the first picture is handled
+during the wait, FFI.onEvent2UIRgba has already done what a first picture needs and cleared the
+flag, and the rest of handlePeerInfo sets it again. While it is set the session page keeps an
+empty overlay over the picture, and the overlay takes the pointer. A window that draws frame by
+frame hears of every frame, so the next one clears the flag. A window that draws by texture
+hears of a picture only once after it has told the core a size (notify_render_type in
+src/flutter.rs). When a list of monitors that came during the same wait made the window tell
+that size, the rest of handlePeerInfo finds nothing changed and tells none, so no second word
+comes, however many frames follow.
+
+What changes: FFI counts the pictures it hears of (hjvPictures). handlePeerInfo reads the count
+before the wait, and where it sets waitForFirstImage it calls onEvent2UIRgba itself when the
+count has grown, which is what the next frame does for a window that draws frame by frame.
+
+Left alone: a login during whose wait no picture is handled, and one that does not wait (an
+Android PC, or a touch mode chosen on this device).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/models/model.dart | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index deed6ba..dee0771 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -1391,6 +1391,7 @@ class FfiModel with ChangeNotifier {
+   /// Handle the peer info event based on [evt].
+   handlePeerInfo(Map<String, dynamic> evt, String peerId, bool isCache) async {
+     if (!isCache) hjvPicture.connected();
++    final pictures = parent.target?.hjvPictures;
+     parent.target?.chatModel.voiceCallStatus.value = VoiceCallStatus.notStarted;
+ 
+     _queryAuditGuid(peerId);
+@@ -1518,6 +1519,11 @@ class FfiModel with ChangeNotifier {
+         resetRestartReconnectState();
+         waitForFirstImage.value = true;
+         isRefreshing = false;
++        // HJV: the first picture came during the await above, and a window that draws with textures
++        // hears of it once
++        if (parent.target?.hjvPictures != pictures) {
++          parent.target?.onEvent2UIRgba();
++        }
+       }
+       Map<String, dynamic> features = json.decode(evt['features']);
+       _pi.features.privacyMode = features['privacy_mode'] == true;
+@@ -4401,7 +4407,11 @@ class FFI {
+     this.id = id;
+   }
+ 
++  // HJV: pictures that came (handlePeerInfo)
++  int hjvPictures = 0;
++
+   Future<void> onEvent2UIRgba() async {
++    hjvPictures++;
+     if (ffiModel.waitForImageDialogShow.isTrue) {
+       ffiModel.waitForImageDialogShow.value = false;
+       ffiModel.waitForImageTimer?.cancel();

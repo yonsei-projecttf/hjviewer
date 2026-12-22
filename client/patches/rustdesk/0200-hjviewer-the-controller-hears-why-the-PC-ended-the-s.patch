@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:39:26 +0900
+Subject: [PATCH 200/259] hjviewer: the controller hears why the PC ended the
+ session
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+After the PC sent a close reason it dropped the connection at once, and over WebRTC the
+reason was often dropped with it. The controller read "Reset by the peer", took it for a
+lost line and connected again by itself: after [연결 해제] at the PC in about half of the
+direct sessions, and after [거부] for somebody who waited with a wrong password. The PC now
+reads until the controller closes, one second at most, before it goes on; what arrives in
+that time is thrown away.
+
+Idea and test from rustdesk/rustdesk b9328be6826f54aa076cbcb033f45bdb18357e0c (fix: improve close reason delivery during session shutdown (#17279)) and 2be01200ef90041fa6ba7063af1117b10241ef1e (fix: wait briefly for the peer after rejecting a pending connection (#17445)), both by 21pages.
+Against upstream: not their diffs, which turn the stream into a reference in the whole
+Connection and change a file our base does not have. One function, called at the end of
+send_close_reason_no_retry, so every end with a reason waits; upstream waits after its
+clean-up and up to 10 s over a relay, ours before the lock and 1 s. Their WebRTC test,
+adapted to this function, is webrtc_controller_receives_the_close_reason here.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/server/connection.rs | 43 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 43 insertions(+)
+
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index 4174cc7..5255b82 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -227,6 +227,14 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+     x == 0
+ }
+ 
++/// Dropping the stream right after a close reason can discard the reason (over WebRTC it does): the
++/// controller then takes the end for a lost connection and comes back by itself. It closes as soon
++/// as it has read the reason, within milliseconds in general.
++async fn wait_for_peer_close(stream: &mut super::Stream) {
++    let closed = async { while let Some(Ok(_)) = stream.next().await {} };
++    let _ = time::timeout(Duration::from_secs(1), closed).await;
++}
++
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
+ fn should_use_terminal_os_login_scope(is_terminal: bool, os_login_username: &str) -> bool {
+     cfg!(target_os = "windows") && is_terminal && !os_login_username.trim().is_empty()
+@@ -5402,6 +5410,7 @@ impl Connection {
+         msg_out.set_misc(misc);
+         self.send(msg_out).await;
+         raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
++        wait_for_peer_close(&mut self.stream).await;
+     }
+ 
+     async fn handle_read_job_init_result(
+@@ -7293,6 +7302,40 @@ mod test {
+         UNAUTHORIZED_CONNS.lock().unwrap().len()
+     }
+ 
++    #[tokio::test]
++    async fn webrtc_controller_receives_the_close_reason() {
++        use hbb_common::webrtc::WebRTCStream;
++
++        let (mut controller, mut controlled) = timeout(30_000, async {
++            let offerer = WebRTCStream::new("", false, 20_000).await.unwrap();
++            let offer = offerer.get_local_endpoint().await.unwrap();
++            let answerer = WebRTCStream::new(&offer, false, 20_000).await.unwrap();
++            let answer = answerer.get_local_endpoint().await.unwrap();
++            offerer.set_remote_endpoint(&answer).await.unwrap();
++            (Stream::WebRTC(offerer), Stream::WebRTC(answerer))
++        })
++        .await
++        .expect("WebRTC setup timed out");
++
++        let mut msg = Message::new();
++        msg.set_test_delay(TestDelay::new());
++        controller.send(&msg).await.unwrap();
++        let mut misc = Misc::new();
++        misc.set_close_reason("Closed manually by the peer".to_owned());
++        let mut msg = Message::new();
++        msg.set_misc(misc);
++        controlled.send(&msg).await.unwrap();
++        let reader = tokio::spawn(async move {
++            time::sleep(Duration::from_millis(100)).await;
++            let frame = controller.next_timeout(3000).await.expect("close reason");
++            Message::parse_from_bytes(&frame.unwrap()).unwrap()
++        });
++        wait_for_peer_close(&mut controlled).await;
++        drop(controlled);
++        let got = reader.await.unwrap();
++        assert_eq!(got.misc().close_reason(), "Closed manually by the peer");
++    }
++
+     #[test]
+     fn test_unauthorized_admission_is_per_address() {
+         let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());

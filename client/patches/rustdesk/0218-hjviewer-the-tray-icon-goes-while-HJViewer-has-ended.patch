@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 16:29:01 +0900
+Subject: [PATCH 218/259] hjviewer: the tray icon goes while HJViewer has ended
+ on a PC that nobody logs in on
+
+What was seen: with the commit before, the server of a PC that nobody logs
+in on ends after five minutes, but the tray icon stays, as nothing ends the
+tray's process: it looks as if HJViewer still ran.
+
+What changes: while the main pipe does not answer, the tray's process
+(src/tray.rs, start_query_session_count) asks the service now and then
+whether it sleeps (hjviewer_idle::tray_looks) and, if so, hides its icon
+(HjvTray::tick, TrayIcon::set_visible). The icon shows again as soon as the
+server answers the tray's once-a-second question for its options
+(hjviewer_access::tray_options). The tray never wakes the service. While
+the icon is hidden its dot, its menu items and its notice stay as they are;
+the next turn after it shows again brings them up to date.
+
+Why it hides instead of ending: the notice's limit of one in twelve hours
+is in the tray's memory, which lives as long as the Windows login
+(TrayNotice); a click on an earlier notice in the notification list needs
+the process; and only a start without arguments brings a tray up, not one
+by a link.
+
+Left alone: the icon of a PC whose server is only gone for a moment or
+whose service is stopped, an app that is not installed, Linux and macOS.
+Windows Explorer starting again registers a hidden icon anew (tray-icon
+does so by itself), so it may show until the next time it is hidden.
+
+Windows only code: type-checked for x86_64-pc-windows-msvc in a stand-in
+crate, not run.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/hjviewer_access.rs   |  1 +
+ src/hjviewer_idle.rs     |  8 ++++----
+ src/hjviewer_idle/win.rs | 29 +++++++++++++++++++++++++++++
+ src/tray.rs              | 18 ++++++++++++++++++
+ 4 files changed, 52 insertions(+), 4 deletions(-)
+
+diff --git a/src/hjviewer_access.rs b/src/hjviewer_access.rs
+index d281088..7c49b3c 100644
+--- a/src/hjviewer_access.rs
++++ b/src/hjviewer_access.rs
+@@ -470,6 +470,7 @@ pub(crate) fn tray_watches() -> bool {
+ #[cfg(windows)]
+ pub(crate) fn tray_options(options: &std::collections::HashMap<String, String>) -> bool {
+     use std::sync::atomic::Ordering::Relaxed;
++    crate::hjviewer_idle::tray_sees_server();
+     let refused = active()
+         && options
+             .get(PC_STATE)
+diff --git a/src/hjviewer_idle.rs b/src/hjviewer_idle.rs
+index 5a047a6..b54dae5 100644
+--- a/src/hjviewer_idle.rs
++++ b/src/hjviewer_idle.rs
+@@ -13,7 +13,7 @@ mod win;
+ #[cfg(windows)]
+ pub(crate) use win::{
+     reported, server_there, service_asked, service_asleep, service_pass, service_turn, start_watch,
+-    window_says, window_starts, window_state,
++    tray_hides, tray_looks, tray_sees_server, window_says, window_starts, window_state,
+ };
+ 
+ /// main_get_common / main_set_common key of the window's side.
+@@ -162,9 +162,9 @@ pub(crate) fn manages(args: &[String]) -> bool {
+         .is_some_and(|arg| COMMANDS.contains(&arg.as_str()))
+ }
+ 
+-/// Whether a window asks the service at this pass without a server's answer (passes count from 1,
+-/// about a second each): soon, then seldom, as the service's loop serves one asker at a time; a
+-/// window in use every fifth.
++/// Whether a window or the tray asks the service at this pass without a server's answer (passes
++/// count from 1, about a second each): soon, then seldom, as the service's loop serves one asker
++/// at a time; a window in use every fifth.
+ pub(crate) fn asks(passes: u32, used: bool) -> bool {
+     matches!(passes, 1 | 3 | 10) || passes % 60 == 0 || (used && passes % 5 == 0)
+ }
+diff --git a/src/hjviewer_idle/win.rs b/src/hjviewer_idle/win.rs
+index a9e317e..f98023f 100644
+--- a/src/hjviewer_idle/win.rs
++++ b/src/hjviewer_idle/win.rs
+@@ -416,3 +416,32 @@ async fn reach() -> bool {
+         hbb_common::sleep(0.25).await;
+     }
+ }
++
++// ---- the tray ----
++
++static TRAY_HIDES: AtomicBool = AtomicBool::new(false);
++static TRAY_PASSES: AtomicU32 = AtomicU32::new(0);
++
++/// tray.rs start_query_session_count, each pass that ends without the main pipe: asks the
++/// service now and then whether it sleeps; while it does the tray shows no icon. The tray
++/// never wakes the service.
++pub(crate) async fn tray_looks() {
++    if TRAY_HIDES.load(SeqCst) || !installed_here() {
++        return;
++    }
++    let passes = TRAY_PASSES.fetch_add(1, SeqCst).saturating_add(1);
++    if asks(passes, false) && ask("state").await.as_deref() == Some("asleep") {
++        TRAY_HIDES.store(true, SeqCst);
++    }
++}
++
++/// hjviewer_access.rs tray_options: the server answered the tray, so the icon shows again.
++pub(crate) fn tray_sees_server() {
++    TRAY_PASSES.store(0, SeqCst);
++    TRAY_HIDES.store(false, SeqCst);
++}
++
++/// tray.rs HjvTray::tick: whether the tray shows no icon now.
++pub(crate) fn tray_hides() -> bool {
++    TRAY_HIDES.load(SeqCst)
++}
+diff --git a/src/tray.rs b/src/tray.rs
+index 39d84b8..1285d11 100644
+--- a/src/tray.rs
++++ b/src/tray.rs
+@@ -316,6 +316,7 @@ async fn start_query_session_count(sender: std::sync::mpsc::Sender<Data>) {
+                 }
+             }
+         }
++        crate::hjviewer_idle::tray_looks().await;
+         hbb_common::sleep(1.).await;
+     }
+ }
+@@ -356,6 +357,9 @@ struct HjvTray {
+     checked: Option<std::time::Instant>,
+     #[cfg(windows)]
+     notice: crate::hjviewer_access::TrayNotice,
++    /// The idle exit hid the icon (hjviewer_idle).
++    #[cfg(windows)]
++    hidden: bool,
+ }
+ 
+ #[cfg_attr(not(windows), allow(dead_code))]
+@@ -377,6 +381,8 @@ impl HjvTray {
+             checked: None,
+             #[cfg(windows)]
+             notice: Default::default(),
++            #[cfg(windows)]
++            hidden: false,
+         }
+     }
+ 
+@@ -402,6 +408,18 @@ impl HjvTray {
+         menu: &tray_icon::menu::Menu,
+         open: F,
+     ) {
++        let hides = crate::hjviewer_idle::tray_hides();
++        if hides != self.hidden {
++            if let Some(tray) = tray.lock().unwrap().as_ref() {
++                if let Err(err) = tray.set_visible(!hides) {
++                    log::error!("Failed to hide or show the tray icon: {}", err);
++                }
++                self.hidden = hides;
++            }
++        }
++        if self.hidden {
++            return;
++        }
+         if self
+             .checked
+             .is_some_and(|checked| checked.elapsed() < Duration::from_secs(1))

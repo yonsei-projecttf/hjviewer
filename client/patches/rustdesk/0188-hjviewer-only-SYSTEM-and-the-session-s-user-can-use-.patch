@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ysfaculty <haejin.cho@yonsei.ac.kr>
 Date: Wed, 11 Nov 2026 23:03:55 +0900
-Subject: [PATCH 188/194] hjviewer: only SYSTEM and the session's user can use
+Subject: [PATCH 188/259] hjviewer: only SYSTEM and the session's user can use
  the connection window's pipe, and the service checks who serves it
 
 The connection window (--cm) serves \\.\pipe\HJViewer\query_cm, the

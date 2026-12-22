@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 00:25:53 +0900
+Subject: [PATCH 249/259] hjviewer: review fixes for a Cheonjiin vowel typed
+ while the key bar's Ctrl is on
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Hangul typed on an Android keyboard with the bar's Ctrl, Alt or Win on sends
+nothing and leaves the key on. Gboard's 10-key layout shows two strokes as ：
+(U+FF1A), alone after the field has started over, and that is no Hangul: it
+went out as Ctrl+：, turned Ctrl off, and the vowel after it then sent a
+Backspace to the PC. It counts as Hangul here now, for Android only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index d3131b3..2c80b0f 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -577,7 +577,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+       // shortcut. Hangul is none: a multi-tap layout would send the letter of
+       // its first tap (Ctrl+W for ㅊ on the 10-key). Then nothing is sent,
+       // the modifier stays for the next key and the keyboard starts over.
+-      final hangul = containsHangul(edit.text);
++      // Gboard's 10-key shows two strokes as ：, alone after a start-over.
++      final hangul = containsHangul(edit.text) || edit.text.contains('：');
+       final key = hangul ? null : softKeyboardShortcutKey(edit.text);
+       if (key != null) inputModel.inputKey(key);
+       if (key != null || hangul) {

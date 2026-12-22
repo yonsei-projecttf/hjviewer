@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ysfaculty <haejin.cho@yonsei.ac.kr>
 Date: Wed, 11 Nov 2026 23:54:38 +0900
-Subject: [PATCH 194/194] hjviewer: review fixes for the phone app's one video
+Subject: [PATCH 194/259] hjviewer: review fixes for the phone app's one video
  refresh
 
 The first-image callback now arms the refresh timer before anything else, so a throw from

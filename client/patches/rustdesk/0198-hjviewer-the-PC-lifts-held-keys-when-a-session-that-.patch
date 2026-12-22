@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:38:47 +0900
+Subject: [PATCH 198/259] hjviewer: the PC lifts held keys when a session that
+ typed ends
+
+A key that was down when its session dropped was lifted only when the last session left, or
+by the six-minute timeout: with a second controller connected, typing on the PC gave capitals
+or shortcuts for minutes. The input thread of a session that sent keys now releases the
+pressed keys when it ends. Known limit, as upstream: this also lifts a key that another live
+session holds at that moment.
+
+Backported from rustdesk/rustdesk 15624fb6f84f6edd4fc4b2e45f3ef13e168c4383 (fix(input): release held keys when a typing controller disconnects (#17702)), by rustdesk.
+Upstream's diff unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/server/connection.rs | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index df3d25e..c702414 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -1277,6 +1277,7 @@ impl Connection {
+     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     fn handle_input(receiver: std_mpsc::Receiver<MessageInput>, tx: Sender) {
+         let mut block_input_mode = false;
++        let mut sent_keys = false;
+         #[cfg(any(target_os = "windows", target_os = "macos"))]
+         {
+             rdev::set_mouse_extra_info(enigo::ENIGO_INPUT_EXTRA_VALUE);
+@@ -1298,6 +1299,7 @@ impl Connection {
+                         );
+                     }
+                     MessageInput::Key((mut msg, press)) => {
++                        sent_keys = true;
+                         // Set the press state to false, use `down` only in `handle_key()`.
+                         msg.press = false;
+                         if press {
+@@ -1348,6 +1350,11 @@ impl Connection {
+                 }
+             }
+         }
++        // The session is gone, so a key it holds gets no key-up. Only a session that typed:
++        // this thread starts before login, and the release also lifts keys other sessions hold.
++        if sent_keys {
++            release_pressed_keys();
++        }
+         #[cfg(target_os = "linux")]
+         clear_remapped_keycode();
+         log::debug!("Input thread exited");

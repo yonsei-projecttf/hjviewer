@@ -1,0 +1,420 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 02:22:51 +0900
+Subject: [PATCH 253/259] hjviewer: the iPhone keyboard types on the same
+ hidden text as Android and starts a new syllable after a tap
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The iPhone's field holds the mirror's text instead of 1024 ones, so no filler
+character can reach the PC, and a touch on the picture or a key of the bar
+ends the open syllable instead of carrying it to the new place (메모서울 no
+longer arrives as 메나서울). An undo of iOS (three fingers, or the iPad
+keyboard's key) puts the text from before such a start-over back into the
+field. The field then goes back to its own text, or every later key would be
+dropped; it takes no new number for that, or the fifth undo in a row would
+type the old text into the PC again. The keyboard log notes such a text
+without its characters, which may be older than the log.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart     | 115 ++++++++++++------
+ flutter/lib/models/soft_keyboard_mirror.dart  |  12 +-
+ .../test/soft_keyboard_ios_replay_test.dart   |  53 ++++----
+ flutter/test/soft_keyboard_mirror_test.dart   |  20 +++
+ 4 files changed, 127 insertions(+), 73 deletions(-)
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index 6847cbf..e3056af 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -155,16 +155,18 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     if (isIOS) {
+       // Also sees commits that change only the composing range, which do not
+       // call onChanged.
++      _textController.text = _softKeyboardMirror.fieldText;
+       _textController.addListener(_scheduleIOSSoftKeyboardInput);
+-      // A key-bar key or a click first sends what the field still holds back.
+-      inputModel.flushSoftKeyboardText = _flushIOSSoftKeyboardInput;
+     }
+     if (isAndroid) {
+       _textController.text = _softKeyboardMirror.fieldText;
+       _textController.addListener(_mirrorSoftKeyboard);
+       inputModel.softKeyboardKey = _softKeyboardKey;
+-      // A touch, a click or a key of the key bar makes the keyboard forget
+-      // the syllable it has open.
++    }
++    if (isIOS || isAndroid) {
++      // A touch, a click or a key of the key bar first sends what the field
++      // still holds back, then makes the keyboard forget the syllable it has
++      // open.
+       inputModel.flushSoftKeyboardText = _startSoftKeyboardOver;
+     }
+     gFFI.chatModel
+@@ -205,8 +207,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   Future<void> dispose() async {
+     WidgetsBinding.instance.removeObserver(this);
+     _hjvAutoRefresh.cancel();
+-    if (inputModel.flushSoftKeyboardText == _flushIOSSoftKeyboardInput ||
+-        inputModel.flushSoftKeyboardText == _startSoftKeyboardOver) {
++    if (inputModel.flushSoftKeyboardText == _startSoftKeyboardOver) {
+       inputModel.flushSoftKeyboardText = null;
+     }
+     if (inputModel.softKeyboardKey == _softKeyboardKey) {
+@@ -398,7 +399,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   }
+ 
+   void _scheduleIOSSoftKeyboardInput() {
+-    _softKeyboardLog.value(_textController.value);
++    if (_softKeyboardMirror.isStale(_textController.text)) {
++      // Not its text: an undo brings back what was typed before the log.
++      _softKeyboardLog.note('stale');
++      _iosSoftKeyboardTimer?.cancel();
++      _iosSoftKeyboardTimer =
++          Timer(_kIOSSoftKeyboardSettleDelay, _iosSoftKeyboardSettled);
++      return;
++    }
++    _softKeyboardLog.value(_textController.value,
++        describe: describeSoftKeyboardMirrorValue);
+     _keepIOSSoftKeyboardCaretAtEnd();
+     final now = DateTime.now();
+     final first = _iosSoftKeyboardFirstChange ??= now;
+@@ -415,6 +425,22 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+ 
+   // The field has not changed for the settle time.
+   void _iosSoftKeyboardSettled() {
++    if (mounted && _softKeyboardMirror.isStale(_textController.text)) {
++      // The keyboard's undo put a text from before a start-over back: every
++      // later key would be built on it and dropped.
++      final text = _softKeyboardMirror.fieldText;
++      final field = TextEditingValue(
++          text: text, selection: TextSelection.collapsed(offset: text.length));
++      if (_softKeyboardMirror.isUntouched(field)) {
++        // Nothing typed since: the same text again. A new one for each undo
++        // would come round to the old text's number, and the next undo would
++        // type that text into the PC again.
++        _textController.value = field;
++      } else {
++        _resetSoftKeyboardMirror();
++      }
++      return;
++    }
+     _handleIOSSoftKeyboardInput();
+     // A selection of the whole field that still stands is no step of a key.
+     _keepIOSSoftKeyboardCaretAtEnd(settled: true);
+@@ -444,29 +470,44 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   }
+ 
+   void _handleIOSSoftKeyboardInput() {
++    _sendingSoftKeyboardEdit = true;
++    try {
++      _sendIOSSoftKeyboardInput();
++    } finally {
++      _sendingSoftKeyboardEdit = false;
++    }
++  }
++
++  // iOS: the same field and the same rule as Android
++  // (soft_keyboard_mirror.dart), read once the field has settled: its Korean
++  // keyboards change it in several steps for one key.
++  void _sendIOSSoftKeyboardInput() {
+     _iosSoftKeyboardFirstChange = null;
+     if (!mounted || !inputModel.keyboardInputAllowed) {
+       return;
+     }
+-    final field = _textController.value;
+-    // The strokes of the 10-key layout as letters that never join.
+-    final value = field.copyWith(text: softKeyboardPlainJamo(field.text));
+-    final edit = iosSoftKeyboardEdit(_value, value,
+-        initialFillerLength: initText.length);
+-    _softKeyboardLog.edit(edit, hotkey: inputModel.keyBarHotkey);
++    final value = _textController.value;
++    // A Chinese or Japanese IME: only the converted text is sent.
++    if (softKeyboardHoldsUnsentPreedit(value)) {
++      _softKeyboardLog.edit(null);
++      return;
++    }
++    final before = _softKeyboardMirror.sent;
++    final edit = _softKeyboardMirror.update(value, stepwise: true);
+     if (edit == null) {
+       return;
+     }
+-    if (inputModel.keyBarHotkey && isHangulJamoDeletion(_value, value.text)) {
++    _softKeyboardLog.edit(edit, hotkey: inputModel.keyBarHotkey);
++    if (inputModel.keyBarHotkey &&
++        isHangulJamoDeletion(before, _softKeyboardMirror.sent)) {
+       // Backspace inside a syllable the keyboard still composes (자 -> ㅈ):
+       // the shortcut is Ctrl+Backspace, not Ctrl and the jamo left (Ctrl+W).
+       // One key was pressed, even when the keyboard rewrote two syllables
+       // (가나 -> 간).
+       inputModel.inputKey('VK_BACK');
+-      _resetSoftKeyboardText();
++      _resetSoftKeyboardMirror();
+       return;
+     }
+-    _value = value.text;
+     if (inputModel.keyBarHotkey) {
+       // A shortcut typed with the 2-set (Dubeolsik) Korean layout: send the
+       // Latin key of the jamo typed last, once, without the Backspaces of a
+@@ -475,7 +516,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+       final key = softKeyboardShortcutKey(edit.text);
+       if (key != null) {
+         inputModel.inputKey(key);
+-        _resetSoftKeyboardText();
++        _resetSoftKeyboardMirror();
+         return;
+       }
+     }
+@@ -484,17 +525,17 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+       // key for a shortcut, and replacing the syllable the keyboard joined
+       // the jamo to would send Ctrl+Backspace. Send nothing, keep the
+       // modifier for the next key, and let the keyboard start over.
+-      _resetSoftKeyboardText();
++      _resetSoftKeyboardMirror();
+       return;
+     }
+     for (var i = 0; i < edit.backspaces; ++i) {
+       inputModel.inputKey('VK_BACK');
+     }
+     _inputSoftKeyboardText(edit.text);
+-    if (softKeyboardFillerRunsLow(value)) {
++    if (!value.isComposingRangeValid && _softKeyboardMirror.fillerRunsLow) {
+       // Held Backspace or a word deletion used up the filler: refill it, or
+       // the next Backspace changes nothing and never reaches the remote side.
+-      _resetSoftKeyboardText();
++      _resetSoftKeyboardMirror();
+     }
+   }
+ 
+@@ -512,31 +553,25 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     }
+   }
+ 
+-  void _resetSoftKeyboardText() {
+-    _softKeyboardLog.note('reset');
+-    _value = initText;
+-    _textController.value = TextEditingValue(
+-        text: initText,
+-        selection: TextSelection.collapsed(offset: initText.length));
+-  }
+-
+-  // The key bar's Backspace was sent: start the field over, so that a
+-  // syllable the keyboard still composes is not replaced on the next key
+-  // (one more Backspace on the PC). Not while a Chinese or Japanese IME holds
+-  // unconverted text, which would be lost.
+-  void _afterKeyBarBackspace() {
+-    if (softKeyboardHoldsUnsentPreedit(_textController.value)) return;
+-    _resetSoftKeyboardText();
+-  }
++  // The key bar's Backspace was sent: the field was started over before it
++  // (inputKey), and stays as it is if nothing was typed since.
++  void _afterKeyBarBackspace() => _startSoftKeyboardOver();
+ 
+   // A touch, a click, a key of the key bar or a shortcut moves the caret of
+   // the PC or changes what stands before it. A syllable or a word the
+   // keyboard still has open would be replaced at the new place on the next
+   // key (Backspaces there, then the whole word): start the field over, which
+-  // makes the keyboard forget it.
++  // makes the keyboard forget it. iOS first sends what the field still holds
++  // back, and keeps the text a Chinese or Japanese IME has not converted yet,
++  // which would be lost.
+   void _startSoftKeyboardOver() {
+-    if (!isAndroid || _sendingSoftKeyboardEdit) return;
+-    if (_softKeyboardMirror.isUntouched(_textController.value)) return;
++    if (!(isIOS || isAndroid) || _sendingSoftKeyboardEdit) return;
++    if (isIOS) _flushIOSSoftKeyboardInput();
++    final value = _textController.value;
++    if (_softKeyboardMirror.isUntouched(value) ||
++        (isIOS && softKeyboardHoldsUnsentPreedit(value))) {
++      return;
++    }
+     _resetSoftKeyboardMirror();
+   }
+ 
+@@ -749,7 +784,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     // destroy first, so that our _value trick can work
+     _value = initText;
+     _textController.text =
+-        isAndroid ? _softKeyboardMirror.startOver() : _value;
++        isIOS || isAndroid ? _softKeyboardMirror.startOver() : _value;
+     setState(() => _showEdit = false);
+     _timer?.cancel();
+     _timer = Timer(kMobileDelaySoftKeyboard, () {
+diff --git a/flutter/lib/models/soft_keyboard_mirror.dart b/flutter/lib/models/soft_keyboard_mirror.dart
+index 93401d0..6d5e937 100644
+--- a/flutter/lib/models/soft_keyboard_mirror.dart
++++ b/flutter/lib/models/soft_keyboard_mirror.dart
+@@ -98,11 +98,16 @@ class SoftKeyboardMirror {
+ 
+   /// The edit that brings the PC from the value read last to [value], or
+   /// null when there is nothing to send.
+-  SoftKeyboardEdit? update(TextEditingValue value) {
++  ///
++  /// [stepwise] is for a keyboard that changes the field in several steps
++  /// for one key (the iPhone's Korean keyboards): the step that has taken
++  /// the syllable and one filler character away waits for the next one,
++  /// which puts the filler back.
++  SoftKeyboardEdit? update(TextEditingValue value, {bool stepwise = false}) {
+     if (isStale(value.text)) return null;
+     var filler = 0;
+     final typed = StringBuffer();
+-    for (final unit in value.text.codeUnits) {
++    for (final unit in softKeyboardPlainJamo(value.text).codeUnits) {
+       if (isSoftKeyboardFiller(unit)) {
+         ++filler;
+       } else if (unit != _carriageReturn) {
+@@ -111,6 +116,9 @@ class SoftKeyboardMirror {
+       }
+     }
+     final now = typed.toString();
++    if (stepwise && _sent.isNotEmpty && now.isEmpty && filler == _low - 1) {
++      return null;
++    }
+     var common = 0;
+     final maxCommon = math.min(_sent.length, now.length);
+     while (common < maxCommon &&
+diff --git a/flutter/test/soft_keyboard_ios_replay_test.dart b/flutter/test/soft_keyboard_ios_replay_test.dart
+index c953fd8..b4daee8 100644
+--- a/flutter/test/soft_keyboard_ios_replay_test.dart
++++ b/flutter/test/soft_keyboard_ios_replay_test.dart
+@@ -4,25 +4,22 @@ import 'dart:math' as math;
+ 
+ import 'package:flutter/services.dart';
+ import 'package:flutter_hbb/models/soft_keyboard_input.dart';
++import 'package:flutter_hbb/models/soft_keyboard_mirror.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ 
+-// As in remote_page.dart: what the hidden field holds before anything is
+-// typed, how long it must rest before it is read, and after what time at the
+-// latest.
+-final filler = '1' * 1024;
++// As in remote_page.dart: how long the hidden field must rest before it is
++// read, and after what time at the latest.
+ const settle = 30, longest = 100;
+ 
+ /// Replays what Apple's keyboards did to the hidden field (iOS Simulator,
+-/// real touches, no write of the app that reached the keyboard): no value of
+-/// a recorded key may make the app write the field, and the PC must end with
+-/// the text of the keyboard.
++/// real touches, no write of the app that reached the keyboard) in the field
++/// of SoftKeyboardMirror: no value of a recorded key may make the app write
++/// the field, and the PC must end with the text of the keyboard.
+ void main() {
+   final file = File(Platform.environment['IOS_KEYBOARD_FIXTURES'] ??
+       'test/fixtures/ios_keyboard.json');
+   final sequences =
+       (jsonDecode(file.readAsStringSync())['sequences'] as List).cast<Map>();
+-  // One Backspace on the PC takes a code point or, where the program goes by
+-  // display width (bash), a consonant with the conjoining vowels after it.
+   for (final (s, byWidth) in [
+     for (final s in sequences) ...[(s, false), (s, true)]
+   ]) {
+@@ -34,7 +31,8 @@ void main() {
+         ..sort((a, b) => (a[0] as num).compareTo(b[0] as num));
+       final recordedFiller = s['filler']['length'] as int;
+       final pc = (s['pcBefore'] as String).runes.toList();
+-      var sent = filler;
++      final mirror = SoftKeyboardMirror();
++      var field = mirror.fieldText;
+       num? first;
+ 
+       void backspace() {
+@@ -47,15 +45,21 @@ void main() {
+       for (var i = 0; i < events.length; ++i) {
+         final event = events[i];
+         if (event.length == 2) {
+-          // The app starts the field over.
+-          sent = filler;
++          field = mirror.startOver();
+           continue;
+         }
+-        var value = _fieldValue(event, recordedFiller);
+-        // A write of the field now would end the syllable the keyboard still
+-        // composes and put the text of the write back.
++        final left = field.length - recordedFiller + (event[1] as int);
++        int at(int offset) =>
++            offset < 0 ? -1 : offset - (event[1] as int) + left;
++        final value = TextEditingValue(
++          text: field.substring(0, left) + (event[2] as String),
++          selection: TextSelection(
++              baseOffset: at(event[3]), extentOffset: at(event[4])),
++          composing: TextRange(start: at(event[5]), end: at(event[6])),
++        );
+         expect(softKeyboardCaretNeedsMoving(value), isFalse,
+             reason: 'moves the caret at ${event[0]} ms: $event');
++        expect(mirror.isStale(value.text), isFalse);
+         final now = event[0] as num;
+         final from = first ??= now;
+         final due = math.min(now + settle, from + longest);
+@@ -68,11 +72,10 @@ void main() {
+               reason: 'moves the caret after $now ms: $event');
+         }
+         first = null;
+-        value = value.copyWith(text: softKeyboardPlainJamo(value.text));
+-        final edit = iosSoftKeyboardEdit(sent, value,
+-            initialFillerLength: filler.length);
++        if (softKeyboardHoldsUnsentPreedit(value)) continue;
++        final edit = mirror.update(value, stepwise: true);
+         if (edit == null) continue;
+-        sent = value.text;
++        expect(edit.text.codeUnits.any(isSoftKeyboardFiller), isFalse);
+         for (var n = 0; n < edit.backspaces; ++n) {
+           backspace();
+         }
+@@ -83,16 +86,4 @@ void main() {
+   }
+ }
+ 
+-/// A recorded value, with the app's filler in place of the one of the run.
+-TextEditingValue _fieldValue(List row, int recordedFiller) {
+-  final left = filler.length - recordedFiller + (row[1] as int);
+-  int at(int offset) => offset < 0 ? -1 : offset - (row[1] as int) + left;
+-  return TextEditingValue(
+-    text: filler.substring(0, left) + (row[2] as String),
+-    selection: TextSelection(baseOffset: at(row[3]), extentOffset: at(row[4])),
+-    composing: TextRange(start: at(row[5]), end: at(row[6])),
+-  );
+-}
+-
+-// Conjoining vowels and final consonants have no column of their own.
+ bool _hasNoWidth(int rune) => rune >= 0x1160 && rune <= 0x11FF;
+diff --git a/flutter/test/soft_keyboard_mirror_test.dart b/flutter/test/soft_keyboard_mirror_test.dart
+index 783b01c..437c395 100644
+--- a/flutter/test/soft_keyboard_mirror_test.dart
++++ b/flutter/test/soft_keyboard_mirror_test.dart
+@@ -175,6 +175,18 @@ void main() {
+     expect(mirror.update(typed(mirror, 'one\r')), (backspaces: 4, text: ''));
+   });
+ 
++  test('a step inside a key of the iPhone keyboard waits for the next', () {
++    final mirror = SoftKeyboardMirror();
++    mirror.update(typed(mirror, '하'), stepwise: true);
++    // The keyboard has taken 하 and one filler character away, and puts the
++    // filler back before the new syllable.
++    expect(
++        mirror.update(typed(mirror, '', deleted: 1), stepwise: true), isNull);
++    expect(mirror.update(typed(mirror, '한'), stepwise: true),
++        (backspaces: 1, text: '한'));
++    expect(mirror.fillerLeft, kSoftKeyboardFillerLength);
++  });
++
+   test('a filler character behind the text is not sent', () {
+     final mirror = SoftKeyboardMirror();
+     final field = mirror.fieldText;
+@@ -186,6 +198,14 @@ void main() {
+         (backspaces: 0, text: ' '));
+   });
+ 
++  test('the strokes of the iPhone 10-key keyboard go out as plain letters', () {
++    final mirror = SoftKeyboardMirror();
++    mirror.update(typed(mirror, '핫'));
++    expect(mirror.update(typed(mirror, '하\u{1109}\u{119E}')),
++        (backspaces: 1, text: '하ㅅㆍ'));
++    expect(mirror.update(typed(mirror, '하서')), (backspaces: 2, text: '서'));
++  });
++
+   test('one Backspace for an emoji, one for each other code point', () {
+     final mirror = SoftKeyboardMirror();
+     mirror.update(typed(mirror, '가\u{2764}\u{FE0F}'));

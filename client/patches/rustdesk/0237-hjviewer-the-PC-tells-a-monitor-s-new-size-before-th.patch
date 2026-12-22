@@ -1,0 +1,277 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:21:32 +0900
+Subject: [PATCH 237/259] hjviewer: the PC tells a monitor's new size before
+ the first frame that has it
+
+What the user could see: an app up to 1.9.4 draws a remote frame with the size the PC told it
+last. When a monitor of the PC changed while the connection opened (monitors that wake up, a
+virtual display, a resolution that is just being set), the first frames came as stripes or not
+at all, until the PC noticed the change by itself. The app of 1.9.5 draws such a frame right;
+this is for the apps that are out there, and the new one need not ask then.
+
+Why: a run of the capture (run in src/server/video_service.rs) reads the monitor's place and
+size when it begins, but compares them with the list the viewers were told only after a second,
+after an error of the capturer or when a viewer asks for a new picture
+(try_broadcast_display_changed). The display service looks every 0.3 s, and its list goes to
+the viewers in another queue than the frames.
+
+What changes:
+- When the capturer and the encoder are made the run compares once, before the first frame
+  (src/server/hjv_picture.rs, run_started). If the PC's list has another place or size for the
+  monitor, the list is read again. If it has the capturer's now, the viewers of the monitor get
+  it as the SwitchDisplay that try_broadcast_display_changed sends, in the queue of the frames.
+- If the list is the newer one, because the monitor changed while the capturer and the encoder
+  were made, nothing is said: the loop's own check tells it and begins anew, as before. A
+  viewer that is told the monitor's own resolution forgets the one that was chosen for it in
+  the menu (set_custom_resolution in src/ui_session_interface.rs), and a monitor the viewer
+  goes to begins at its own while the PC sets the chosen one. For the same reason a start
+  without news says nothing, also when a viewer asked for the new picture.
+- Lines for the PC's log, all with "hjv picture:": the lists as the viewers are told them
+  ("login", "new"), each start of a capture with its geometry, the list's and "told" or "not
+  told", and each key frame with its codec and bytes. Each kind lets 8 lines through and then
+  one in 0.5 s.
+
+Left alone: macOS, Android, Wayland and cameras start as before, and where no monitor changes
+the viewers get nothing they did not get before. No new message.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/server.rs                 |   1 +
+ src/server/connection.rs      |   1 +
+ src/server/display_service.rs |   1 +
+ src/server/hjv_picture.rs     | 162 ++++++++++++++++++++++++++++++++++
+ src/server/video_service.rs   |   7 ++
+ 5 files changed, 172 insertions(+)
+ create mode 100644 src/server/hjv_picture.rs
+
+diff --git a/src/server.rs b/src/server.rs
+index 8770231..5cc8fff 100644
+--- a/src/server.rs
++++ b/src/server.rs
+@@ -77,6 +77,7 @@ pub mod portable_service;
+ mod service;
+ mod video_qos;
+ pub mod video_service;
++mod hjv_picture;
+ 
+ #[cfg(all(target_os = "windows", feature = "flutter"))]
+ pub mod printer_service;
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index 5255b82..d0d5e89 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -2197,6 +2197,7 @@ impl Connection {
+                     self.display_idx = primary_display_idx;
+                     pi.displays = displays;
+                     pi.current_display = self.display_idx as _;
++                    super::hjv_picture::list_told("login", &pi.displays);
+                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                     {
+                         pi.resolutions = Some(SupportedResolutions {
+diff --git a/src/server/display_service.rs b/src/server/display_service.rs
+index d3fbea1..347e0dc 100644
+--- a/src/server/display_service.rs
++++ b/src/server/display_service.rs
+@@ -717,6 +717,7 @@ fn run(sp: EmptyExtraFieldService) -> ResultType<()> {
+         })?;
+ 
+         if let Some(msg_out) = check_get_displays_changed_msg() {
++            super::hjv_picture::list_told_msg("new", &msg_out);
+             sp.send(msg_out);
+             log::info!("Displays changed");
+         }
+diff --git a/src/server/hjv_picture.rs b/src/server/hjv_picture.rs
+new file mode 100644
+index 0000000..4ebd09d
+--- /dev/null
++++ b/src/server/hjv_picture.rs
+@@ -0,0 +1,162 @@
++//! HJViewer: the PC's side of the remote picture (1.9.5). A capturer that starts with another
++//! geometry than the PC's list tells the viewers of its monitor, in the queue of its frames and
++//! before the first of them. And the log says what the viewers were told.
++use super::{
++    display_service,
++    service::{GenericService, Service},
++    video_service,
++};
++use crate::hjviewer_picture::{Few, LOG_BURST, LOG_EVERY};
++use base::message_proto::{message, video_frame, DisplayInfo, Message, VideoFrame};
++use hbb_common::{allow_err, log, ResultType};
++use std::sync::Arc;
++
++/// (x, y, width, height)
++pub type Geometry = (i32, i32, i32, i32);
++
++fn geometry(d: &DisplayInfo) -> Geometry {
++    (d.x, d.y, d.width, d.height)
++}
++
++fn text(g: Geometry) -> String {
++    format!("{}x{}{:+}{:+}", g.2, g.3, g.0, g.1)
++}
++
++/// What a capturer that starts tells the viewers before its first frame: its monitor's entry in
++/// the PC's list, when that was another one until now and, read again, is the capturer's.
++///
++/// Not at every start: a viewer that is told the monitor's own resolution forgets, for its next
++/// connection, the one it had chosen (ui_session_interface.rs, set_custom_resolution), and a
++/// monitor that a viewer goes to starts at its own before the chosen one is set. And not when the
++/// list is ahead, because the monitor changed while the capturer and the encoder were made: the
++/// loop's own check (try_broadcast_display_changed) tells that and starts anew.
++fn news(
++    live: Geometry,
++    listed: Geometry,
++    read_again: impl FnOnce() -> Option<DisplayInfo>,
++) -> Option<DisplayInfo> {
++    if live == listed {
++        return None;
++    }
++    read_again().filter(|d| geometry(d) == live)
++}
++
++/// The list of monitors as the viewers are told it: "login" or "new".
++pub fn list_told(what: &str, displays: &[DisplayInfo]) {
++    static LISTS: Few = Few::new(LOG_BURST, LOG_EVERY);
++    let all: Vec<String> = displays.iter().map(|d| text(geometry(d))).collect();
++    LISTS.info(format_args!(
++        "hjv picture: {} list [{}]",
++        what,
++        all.join(", ")
++    ));
++}
++
++pub fn list_told_msg(what: &str, msg: &Message) {
++    if let Some(message::Union::PeerInfo(pi)) = &msg.union {
++        list_told(what, &pi.displays);
++    }
++}
++
++/// The capturer of a monitor was made. Its geometry goes out as try_broadcast_display_changed
++/// sends one: to the subscribers, and to those that subscribed before the first frame.
++pub fn run_started(
++    sp: &GenericService,
++    idx: usize,
++    live: Geometry,
++    monitor: bool,
++) -> ResultType<()> {
++    // the PCs of this product; elsewhere (macOS scales its list) all stays as it was
++    if !monitor || !cfg!(any(windows, target_os = "linux")) {
++        return Ok(());
++    }
++    #[cfg(target_os = "linux")]
++    if !crate::platform::linux::is_x11() {
++        return Ok(());
++    }
++    let Some(listed) = display_service::get_display_info(idx) else {
++        return Ok(());
++    };
++    let listed = geometry(&listed);
++    let told = news(live, listed, || {
++        allow_err!(display_service::check_displays_changed());
++        display_service::get_display_info(idx)
++    });
++    static STARTS: Few = Few::new(LOG_BURST, LOG_EVERY);
++    STARTS.info(format_args!(
++        "hjv picture: display {} starts {}, list {}: {}",
++        idx,
++        text(live),
++        text(listed),
++        if told.is_some() { "told" } else { "not told" }
++    ));
++    let Some(msg) = told.and_then(|d| {
++        video_service::make_display_changed_msg(idx, Some(d), video_service::VideoSource::Monitor)
++    }) else {
++        return Ok(());
++    };
++    let msg = Arc::new(msg);
++    sp.send_shared(msg.clone());
++    sp.snapshot(move |sps| {
++        sps.send_shared(msg.clone());
++        Ok(())
++    })
++}
++
++fn frame(vf: &VideoFrame) -> Option<(&'static str, bool, usize)> {
++    let (codec, frames) = match &vf.union {
++        Some(video_frame::Union::Vp8s(f)) => ("VP8", f),
++        Some(video_frame::Union::Vp9s(f)) => ("VP9", f),
++        Some(video_frame::Union::Av1s(f)) => ("AV1", f),
++        Some(video_frame::Union::H264s(f)) => ("H264", f),
++        Some(video_frame::Union::H265s(f)) => ("H265", f),
++        _ => return None,
++    };
++    Some((
++        codec,
++        frames.frames.iter().any(|f| f.key),
++        frames.frames.iter().map(|f| f.data.len()).sum(),
++    ))
++}
++
++/// A frame was encoded. A key frame is logged with its service's name (monitor0, camera0): a run
++/// of the capture begins with one, and while a session is recorded there is one in 240 frames
++/// (video_service.rs, get_encoder_config).
++pub fn encoded(sp: &GenericService, vf: &VideoFrame) {
++    let Some((codec, true, bytes)) = frame(vf) else {
++        return;
++    };
++    static KEYS: Few = Few::new(LOG_BURST, LOG_EVERY);
++    KEYS.info(format_args!(
++        "hjv picture: {} key frame {} {} B",
++        sp.name(),
++        codec,
++        bytes
++    ));
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn hjv_picture_start_tells_its_geometry_when_it_is_news() {
++        let entry = |(x, y, width, height)| {
++            Some(DisplayInfo {
++                x,
++                y,
++                width,
++                height,
++                ..Default::default()
++            })
++        };
++        let (big, small) = ((0, 0, 2560, 1440), (0, 0, 1920, 1080));
++        // the monitor woke after the PC had made its list: said before the first frame
++        let told = news(big, small, || entry(big)).map(|d| geometry(&d));
++        assert_eq!(told, Some(big));
++        // the PC's list has it already: silent, whoever asked for the new picture
++        assert!(news(big, big, || unreachable!()).is_none());
++        // a resolution was set while the capturer was made: its own size is the old one
++        assert!(news(big, small, || entry(small)).is_none());
++    }
++}
+diff --git a/src/server/video_service.rs b/src/server/video_service.rs
+index 754c491..891bc90 100644
+--- a/src/server/video_service.rs
++++ b/src/server/video_service.rs
+@@ -703,6 +703,12 @@ fn run(vs: VideoService) -> ResultType<()> {
+         .unwrap()
+         .set_support_changing_quality(&sp.name(), encoder.support_changing_quality());
+     log::info!("initial quality: {quality:?}");
++    super::hjv_picture::run_started(
++        &sp,
++        display_idx,
++        (c.origin.0, c.origin.1, c.width as i32, c.height as i32),
++        vs.source.is_monitor(),
++    )?;
+ 
+     if sp.is_option_true(OPTION_REFRESH) {
+         sp.set_option_bool(OPTION_REFRESH, false);
+@@ -1279,6 +1285,7 @@ fn handle_one_frame(
+             *encode_fail_counter = 0;
+             *encoder_warmed_up = true;
+             vf.display = display as _;
++            super::hjv_picture::encoded(sp, &vf);
+             let mut msg = Message::new();
+             msg.set_video_frame(vf);
+             recorder

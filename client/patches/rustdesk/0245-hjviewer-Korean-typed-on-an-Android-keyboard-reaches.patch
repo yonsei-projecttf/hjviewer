@@ -1,0 +1,1208 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 20:52:12 +0900
+Subject: [PATCH 245/259] hjviewer: Korean typed on an Android keyboard reaches
+ the PC as the keyboard shows it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The Android handler compared lengths only, so a syllable that grew in place
+(ㅎ, 하, 한) sent nothing: 한글 arrived as ㅎㄱ, on Cheonjiin as ㅅㄱ. The
+hidden field now holds characters no keyboard can type (U+2060, U+200B), and
+a pure Dart mirror sends the difference between the field's text and what the
+PC has, value by value. The soft keyboard's Backspace is left to the field,
+so the keyboard no longer loses the next syllable.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart    | 105 +++-
+ flutter/lib/models/input_model.dart          |   9 +
+ flutter/lib/models/soft_keyboard_mirror.dart | 196 +++++++
+ flutter/test/fixtures/android_keyboard.json  | 558 +++++++++++++++++++
+ flutter/test/soft_keyboard_mirror_test.dart  | 214 +++++++
+ 5 files changed, 1080 insertions(+), 2 deletions(-)
+ create mode 100644 flutter/lib/models/soft_keyboard_mirror.dart
+ create mode 100644 flutter/test/fixtures/android_keyboard.json
+ create mode 100644 flutter/test/soft_keyboard_mirror_test.dart
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index 22a9159..99c83ab 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -35,6 +35,7 @@ import '../../models/model.dart';
+ import '../../models/platform_model.dart';
+ import '../../models/soft_keyboard_input.dart';
+ import '../../models/soft_keyboard_log.dart';
++import '../../models/soft_keyboard_mirror.dart';
+ import '../../utils/image.dart';
+ import '../widgets/dialog.dart';
+ import '../widgets/custom_scale_widget.dart';
+@@ -100,6 +101,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   Timer? _iosSoftKeyboardTimer;
+   DateTime? _iosSoftKeyboardFirstChange;
+   final _softKeyboardLog = SoftKeyboardLog();
++  final _softKeyboardMirror = SoftKeyboardMirror();
+ 
+   final _blockableOverlayState = BlockableOverlayState();
+ 
+@@ -154,6 +156,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+       // A key-bar key or a click first sends what the field still holds back.
+       inputModel.flushSoftKeyboardText = _flushIOSSoftKeyboardInput;
+     }
++    if (isAndroid) {
++      _textController.text = _softKeyboardMirror.fieldText;
++      _textController.addListener(_mirrorSoftKeyboard);
++      inputModel.softKeyboardKey = _softKeyboardKey;
++    }
+     gFFI.chatModel
+         .changeCurrentKey(MessageKey(widget.id, ChatModel.clientModeID));
+     _blockableOverlayState.applyFfi(gFFI);
+@@ -193,6 +200,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     if (inputModel.flushSoftKeyboardText == _flushIOSSoftKeyboardInput) {
+       inputModel.flushSoftKeyboardText = null;
+     }
++    if (inputModel.softKeyboardKey == _softKeyboardKey) {
++      inputModel.softKeyboardKey = null;
++    }
+     // Close the session up-front. `gFFI.close()` below only calls `sessionClose`
+     // after several awaits (canvas save, image update, the `enable_soft_keyboard`
+     // platform call), so if the app is backgrounded while this page is disposing,
+@@ -218,6 +228,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     _iosKeyboardWorkaroundTimer?.cancel();
+     _iosSoftKeyboardTimer?.cancel();
+     _textController.removeListener(_scheduleIOSSoftKeyboardInput);
++    _textController.removeListener(_mirrorSoftKeyboard);
+     gFFI.dialogManager.dismissAll();
+     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+         overlays: SystemUiOverlay.values);
+@@ -501,6 +512,94 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     _resetSoftKeyboardText();
+   }
+ 
++  void _resetSoftKeyboardMirror() {
++    _softKeyboardLog.note('reset');
++    final text = _softKeyboardMirror.startOver();
++    _textController.value = TextEditingValue(
++        text: text, selection: TextSelection.collapsed(offset: text.length));
++  }
++
++  // Android: every value of the hidden field goes to the PC at once, also
++  // what the keyboard still composes (soft_keyboard_mirror.dart). A value the
++  // keyboard built on a text from before a start-over is dropped.
++  void _mirrorSoftKeyboard() {
++    final value = _textController.value;
++    if (!mounted || !inputModel.keyboardInputAllowed) return;
++    if (_softKeyboardMirror.isStale(value.text)) {
++      _softKeyboardLog.note('stale');
++      return;
++    }
++    final edit = _softKeyboardMirror.update(value);
++    if (edit != null) {
++      _softKeyboardLog.edit(edit, hotkey: inputModel.keyBarHotkey);
++      _sendSoftKeyboardEdit(edit);
++    }
++    _tidySoftKeyboardMirror();
++  }
++
++  void _sendSoftKeyboardEdit(SoftKeyboardEdit edit) {
++    if (inputModel.keyBarHotkey) {
++      // Ctrl, Alt or Win of the key bar is on, and the text is the key of a
++      // shortcut. Hangul is none: a multi-tap layout would send the letter of
++      // its first tap (Ctrl+W for ㅊ on the 10-key). Then nothing is sent,
++      // the modifier stays for the next key and the keyboard starts over.
++      final hangul = containsHangul(edit.text);
++      final key = hangul ? null : softKeyboardShortcutKey(edit.text);
++      if (key != null) inputModel.inputKey(key);
++      if (key != null || hangul) {
++        _resetSoftKeyboardMirror();
++        return;
++      }
++    }
++    for (var i = 0; i < edit.backspaces; ++i) {
++      inputModel.inputKey('VK_BACK');
++    }
++    _inputSoftKeyboardText(edit.text);
++  }
++
++  // The caret back to the end after a slide on the space bar, and a new
++  // filler once Backspaces have used half of it up. Only while the keyboard
++  // composes nothing: a write of the field ends its syllable.
++  void _tidySoftKeyboardMirror() {
++    final value = _textController.value;
++    if (value.isComposingRangeValid) return;
++    final refill = _softKeyboardMirror.fillerRunsLow;
++    if (!refill && !softKeyboardCaretNeedsMoving(value)) return;
++    scheduleMicrotask(() {
++      if (!mounted || _textController.value != value) return;
++      if (refill) {
++        _resetSoftKeyboardMirror();
++      } else {
++        _textController.selection =
++            TextSelection.collapsed(offset: value.text.length);
++      }
++    });
++  }
++
++  // Android: the soft keyboard's Backspace arrives as a key event (one
++  // without a scan code) when the keyboard composes nothing. It is an edit of
++  // the hidden field: the field takes it, and _mirrorSoftKeyboard sends what
++  // changed. Sent as a key with the field left as it was, the keyboard finds
++  // its Backspace undone and drops the next syllable (ㅎㅏㄴ for 한).
++  KeyEventResult? _softKeyboardKey(KeyEvent e) {
++    if (!_showEdit || !_mobileFocusNode.hasFocus) return null;
++    if (!isSoftKeyboardKey(e.physicalKey.usbHidUsage)) return null;
++    final keyboard = HardwareKeyboard.instance;
++    if (keyboard.isControlPressed ||
++        keyboard.isAltPressed ||
++        keyboard.isMetaPressed) {
++      return null;
++    }
++    if (e.logicalKey != LogicalKeyboardKey.backspace) return null;
++    if (_softKeyboardMirror.isStale(_textController.text)) {
++      // Dart still holds a dropped value, and the field would delete in it.
++      final text = _softKeyboardMirror.fieldText;
++      _textController.value = TextEditingValue(
++          text: text, selection: TextSelection.collapsed(offset: text.length));
++    }
++    return KeyEventResult.ignored;
++  }
++
+   void _handleNonIOSSoftKeyboardInput(String newValue) {
+     var oldValue = _value;
+     _value = newValue;
+@@ -553,7 +652,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     }
+     if (isIOS) {
+       _scheduleIOSSoftKeyboardInput();
+-    } else {
++    } else if (!isAndroid) {
++      // Android: _mirrorSoftKeyboard listens to the field itself.
+       _handleNonIOSSoftKeyboardInput(newValue);
+     }
+   }
+@@ -598,7 +698,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     _flushIOSSoftKeyboardInput();
+     // destroy first, so that our _value trick can work
+     _value = initText;
+-    _textController.text = _value;
++    _textController.text =
++        isAndroid ? _softKeyboardMirror.startOver() : _value;
+     setState(() => _showEdit = false);
+     _timer?.cancel();
+     _timer = Timer(kMobileDelaySoftKeyboard, () {
+diff --git a/flutter/lib/models/input_model.dart b/flutter/lib/models/input_model.dart
+index ffc7a8d..d45ad9d 100644
+--- a/flutter/lib/models/input_model.dart
++++ b/flutter/lib/models/input_model.dart
+@@ -424,6 +424,12 @@ class InputModel {
+   /// that text first, so that it does not overtake it.
+   VoidCallback? flushSoftKeyboardText;
+ 
++  /// Set by the mobile remote page on Android: its answer to a key event of
++  /// the soft keyboard, or null for a key that goes the usual way. The hidden
++  /// text field takes the soft keyboard's Backspace (the page sends what it
++  /// changes there), and the page sends its Enter itself.
++  KeyEventResult? Function(KeyEvent e)? softKeyboardKey;
++
+   /// Modifiers turned on from the mobile key bar ('ctrl', 'alt', 'shift',
+   /// 'command'): true while one applies to the next key or click only, false
+   /// while it is kept on.
+@@ -936,6 +942,9 @@ class InputModel {
+       _releaseTrackedShiftKeyEventIfNeeded();
+     }
+ 
++    final softKeyboardAnswer = softKeyboardKey?.call(e);
++    if (softKeyboardAnswer != null) return softKeyboardAnswer;
++
+     final isDesktopAndMapMode =
+         isDesktop || (isWebDesktop && keyboardMode == kKeyMapMode);
+     if (isMobileAndMapMode || isDesktopAndMapMode) {
+diff --git a/flutter/lib/models/soft_keyboard_mirror.dart b/flutter/lib/models/soft_keyboard_mirror.dart
+new file mode 100644
+index 0000000..93401d0
+--- /dev/null
++++ b/flutter/lib/models/soft_keyboard_mirror.dart
+@@ -0,0 +1,196 @@
++import 'dart:convert';
++import 'dart:math' as math;
++
++import 'package:flutter/services.dart';
++import 'package:flutter/widgets.dart' show StringCharacters;
++
++import 'soft_keyboard_input.dart';
++
++/// The hidden field starts with at least this many characters that no
++/// keyboard types: word joiners (U+2060), whose number tells which text of
++/// the app a value was built on, then zero width spaces (U+200B). The
++/// keyboard's Backspace needs something to delete, and none of it may reach
++/// the PC.
++const kSoftKeyboardFillerLength = 1024;
++
++/// The field starts with 1 to this many word joiners; each text the app
++/// writes takes the next number.
++const kSoftKeyboardGenerations = 5;
++
++/// Every second text of the app is this much longer. Android tells the
++/// keyboard about a new text only when the caret offset changes with it, and
++/// the caret stands at the end of the text.
++const kSoftKeyboardFillerSwing = 96;
++
++const _zwsp = 0x200B;
++const _wordJoiner = 0x2060;
++const _carriageReturn = 0x0D;
++
++/// Whether [unit] is a character of the field that is not typed text.
++bool isSoftKeyboardFiller(int unit) => unit == _zwsp || unit == _wordJoiner;
++
++String softKeyboardFieldText(int generation) {
++  final joiners = generation % kSoftKeyboardGenerations + 1;
++  final length = kSoftKeyboardFillerLength +
++      (generation.isOdd ? kSoftKeyboardFillerSwing : 0);
++  return String.fromCharCode(_wordJoiner) * joiners +
++      String.fromCharCode(_zwsp) * (length - joiners);
++}
++
++int _leadingJoiners(String text) {
++  var n = 0;
++  while (n < text.length && text.codeUnitAt(n) == _wordJoiner) {
++    ++n;
++  }
++  return n;
++}
++
++/// What the PC holds of the hidden field, and the edit that makes it hold a
++/// new value of the field.
++///
++/// A value is read by what it holds, not by where: its filler characters are
++/// counted, everything else is the typed text. Filler that went is one
++/// Backspace each on the PC. Filler that came back is nothing: the keyboard
++/// built that value before a deletion of the app reached it. Typed text is
++/// replaced from the first character that differs.
++class SoftKeyboardMirror {
++  int _generation = 0;
++  String _fieldText = softKeyboardFieldText(0);
++  int _low = kSoftKeyboardFillerLength;
++  String _sent = '';
++
++  /// The text of the field as the app wrote it last.
++  String get fieldText => _fieldText;
++
++  /// The typed text of the field, as the PC has it.
++  String get sent => _sent;
++
++  /// The fewest filler characters a value has held since the app wrote the
++  /// field.
++  int get fillerLeft => _low;
++
++  /// Whether Backspaces have used up half of the filler: time to start the
++  /// field over, or a later Backspace finds nothing to delete.
++  bool get fillerRunsLow => _low < kSoftKeyboardFillerLength ~/ 2;
++
++  /// Starts the field over and returns the text to write into it.
++  String startOver() {
++    _fieldText = softKeyboardFieldText(++_generation);
++    _low = _fieldText.length;
++    _sent = '';
++    return _fieldText;
++  }
++
++  /// Whether the keyboard built [text] on a text the app has replaced since:
++  /// a value that was on its way when the app started the field over.
++  bool isStale(String text) {
++    final joiners = _leadingJoiners(text);
++    return joiners > 0 && joiners != _leadingJoiners(_fieldText);
++  }
++
++  /// Whether [value] is the field as the app wrote it, with nothing typed,
++  /// deleted or composed since.
++  bool isUntouched(TextEditingValue value) =>
++      value.text == _fieldText &&
++      !value.isComposingRangeValid &&
++      _sent.isEmpty &&
++      _low == _fieldText.length;
++
++  /// The edit that brings the PC from the value read last to [value], or
++  /// null when there is nothing to send.
++  SoftKeyboardEdit? update(TextEditingValue value) {
++    if (isStale(value.text)) return null;
++    var filler = 0;
++    final typed = StringBuffer();
++    for (final unit in value.text.codeUnits) {
++      if (isSoftKeyboardFiller(unit)) {
++        ++filler;
++      } else if (unit != _carriageReturn) {
++        // The line break of pasted CR LF is its LF: one Return on the PC.
++        typed.writeCharCode(unit);
++      }
++    }
++    final now = typed.toString();
++    var common = 0;
++    final maxCommon = math.min(_sent.length, now.length);
++    while (common < maxCommon &&
++        _sent.codeUnitAt(common) == now.codeUnitAt(common)) {
++      ++common;
++    }
++    // Do not split a surrogate pair: replace the whole character.
++    if (common > 0 && _isHighSurrogate(_sent.codeUnitAt(common - 1))) {
++      --common;
++    }
++    final int tailDeleted = _backspacesFor(_sent.substring(common));
++    final insert = now.substring(common);
++    final int fillerDeleted = math.max(0, _low - filler);
++    _low = math.min(_low, filler);
++    _sent = now;
++    // Much filler gone at once is a word deletion, as on iOS
++    // (kMaxSoftKeyboardFillerBackspaces). Typed text that went is deleted on
++    // the PC in full: the field and the PC must not come apart.
++    final int fillerBackspaces =
++        fillerDeleted <= kMaxSoftKeyboardFillerBackspaces
++            ? fillerDeleted
++            : (tailDeleted > 0 || insert.isNotEmpty
++                ? 0
++                : kMaxSoftKeyboardFillerBackspaces);
++    final backspaces = tailDeleted + fillerBackspaces;
++    if (backspaces == 0 && insert.isEmpty) return null;
++    return (backspaces: backspaces, text: insert);
++  }
++}
++
++bool _isHighSurrogate(int unit) => unit >= 0xD800 && unit <= 0xDBFF;
++
++// One Backspace on the PC takes one code point, but a whole emoji where the
++// program knows emoji (browsers): there a Backspace for each code point of
++// an emoji would also delete the characters before it.
++int _backspacesFor(String removed) {
++  var n = 0;
++  for (final character in removed.characters) {
++    n += character.runes.any(_isEmojiPart) ? 1 : character.runes.length;
++  }
++  return n;
++}
++
++bool _isEmojiPart(int rune) =>
++    rune >= 0x1F000 || rune == 0x200D || rune == 0xFE0F || rune == 0x20E3;
++
++/// Whether a key event comes from the Android input method and not from a
++/// real keyboard: such an event has no scan code, so Flutter gives it no USB
++/// usage (flutter/flutter#157771).
++bool isSoftKeyboardKey(int usbHidUsage) => (usbHidUsage >> 20) != 0;
++
++/// The hidden field in short, for the keyboard log: the number of word
++/// joiners it starts with as G, the number of filler characters as F, the
++/// last [maxTail] typed characters (a filler character behind typed text
++/// shows as ░), the selection and the composing range.
++String describeSoftKeyboardMirrorValue(TextEditingValue value,
++    {int maxTail = 24}) {
++  final text = value.text;
++  var filler = 0;
++  final typed = <int>[];
++  for (final rune in text.runes) {
++    if (isSoftKeyboardFiller(rune)) {
++      ++filler;
++      if (typed.isNotEmpty) typed.add(0x2591);
++    } else {
++      typed.add(rune);
++    }
++  }
++  final shown = typed.length > maxTail
++      ? '…${String.fromCharCodes(typed.sublist(typed.length - maxTail))}'
++      : String.fromCharCodes(typed);
++  final selection = value.selection;
++  final sel = !selection.isValid
++      ? '-'
++      : selection.isCollapsed
++          ? '${selection.baseOffset}'
++          : '${selection.baseOffset}-${selection.extentOffset}';
++  final composing = value.isComposingRangeValid
++      ? '${value.composing.start}-${value.composing.end}'
++      : '-';
++  return 'G${_leadingJoiners(text)} F$filler ${jsonEncode(shown)} '
++      'sel $sel comp $composing';
++}
+diff --git a/flutter/test/fixtures/android_keyboard.json b/flutter/test/fixtures/android_keyboard.json
+new file mode 100644
+index 0000000..391440d
+--- /dev/null
++++ b/flutter/test/fixtures/android_keyboard.json
+@@ -0,0 +1,558 @@
++{
++ "format": 1,
++ "about": "What Gboard 14.2 did to the hidden text field on the Android 15 emulator, recorded with real touches (\"recorded\" names the run and the case). The filler of each run is replaced by a count: the test puts the app's own field text in its place.",
++ "values": ["ms since the first touch", "filler characters left at the start of the field", "text after them (a zero width space in it is a filler character behind typed text)", "selection start", "selection end", "composing start (-1: none)", "composing end", "optional: the number of the field text the value was built on (0 before the first start-over); default: the latest"],
++ "commands": "ms, \"reset\": the app starts the field over at that time",
++ "sequences": [
++  {
++   "name": "first word",
++   "layout": "10key",
++   "recorded": "f-200b/000 10key/한글",
++   "covers": "the reported word on Cheonjiin: the consonant key twice, vowels from strokes, a stroke that stands alone",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [69.5, 1024, "ㅅ", 1025, 1025, 1024, 1025],
++    [268.6, 1024, "ㅎ", 1025, 1025, 1024, 1025],
++    [538.3, 1024, "히", 1025, 1025, 1024, 1025],
++    [831.7, 1024, "하", 1025, 1025, 1024, 1025],
++    [1151.8, 1024, "한", 1025, 1025, 1024, 1025],
++    [1451.4, 1024, "한ㄱ", 1026, 1026, 1024, 1026],
++    [1744.3, 1024, "한그", 1026, 1026, 1024, 1026],
++    [2036.9, 1024, "한근", 1026, 1026, 1024, 1026],
++    [2201, 1024, "한글", 1026, 1026, 1024, 1026]
++   ],
++   "pc": "한글",
++   "pc194": "ㅅㄱ"
++  },
++  {
++   "name": "안녕하세요",
++   "layout": "10key",
++   "recorded": "hid/000 10key/안녕하세요",
++   "covers": "a final consonant that moves on, strokes after an open syllable",
++   "field": "31*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [54.6, 1024, "ㅇ", 1025, 1025, 1024, 1025],
++    [356, 1024, "이", 1025, 1025, 1024, 1025],
++    [656.7, 1024, "아", 1025, 1025, 1024, 1025],
++    [966.7, 1024, "안", 1025, 1025, 1024, 1025],
++    [3057.9, 1024, "안ㄴ", 1026, 1026, 1024, 1026],
++    [3357.9, 1024, "안ㄴㆍ", 1027, 1027, 1024, 1027],
++    [3657.6, 1024, "안ㄴ：", 1027, 1027, 1024, 1027],
++    [3963.5, 1024, "안녀", 1026, 1026, 1024, 1026],
++    [4257.6, 1024, "안녕", 1026, 1026, 1024, 1026],
++    [4555.1, 1024, "안녕ㅅ", 1027, 1027, 1024, 1027],
++    [4714.7, 1024, "안녕ㅎ", 1027, 1027, 1024, 1027],
++    [5025.8, 1024, "안녕히", 1027, 1027, 1024, 1027],
++    [5327, 1024, "안녕하", 1027, 1027, 1024, 1027],
++    [5633.6, 1024, "안녕핫", 1027, 1027, 1024, 1027],
++    [5925.8, 1024, "안녕핫ㆍ", 1028, 1028, 1024, 1028],
++    [6218.8, 1024, "안녕하서", 1028, 1028, 1024, 1028],
++    [6526.5, 1024, "안녕하세", 1028, 1028, 1024, 1028],
++    [6822.1, 1024, "안녕하셍", 1028, 1028, 1024, 1028],
++    [7116.6, 1024, "안녕하셍ㆍ", 1029, 1029, 1024, 1029],
++    [7421.4, 1024, "안녕하셍：", 1029, 1029, 1024, 1029],
++    [7728.7, 1024, "안녕하세요", 1029, 1029, 1024, 1029]
++   ],
++   "pc": "안녕하세요",
++   "pc194": "ㅇㄴㅅㆍㆍ"
++  },
++  {
++   "name": "first word",
++   "layout": "2set",
++   "recorded": "f-200b/002 2set/한글",
++   "covers": "the reported word on the 2-set: the syllable changes and the length stays",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [113.7, 1024, "ㅎ", 1025, 1025, 1024, 1025],
++    [398.7, 1024, "하", 1025, 1025, 1024, 1025],
++    [710.9, 1024, "한", 1025, 1025, 1024, 1025],
++    [993.2, 1024, "한ㄱ", 1026, 1026, 1024, 1026],
++    [1287.5, 1024, "한그", 1026, 1026, 1024, 1026],
++    [1622.9, 1024, "한글", 1026, 1026, 1024, 1026]
++   ],
++   "pc": "한글",
++   "pc194": "ㅎㄱ"
++  },
++  {
++   "name": "안녕하세요",
++   "layout": "2set",
++   "recorded": "hid/015 2set/안녕하세요",
++   "covers": "a final consonant that moves on (핫, 하세)",
++   "field": "31*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [61.9, 1024, "ㅇ", 1025, 1025, 1024, 1025],
++    [379.5, 1024, "아", 1025, 1025, 1024, 1025],
++    [694.2, 1024, "안", 1025, 1025, 1024, 1025],
++    [965.8, 1024, "안ㄴ", 1026, 1026, 1024, 1026],
++    [1273.1, 1024, "안녀", 1026, 1026, 1024, 1026],
++    [1564.6, 1024, "안녕", 1026, 1026, 1024, 1026],
++    [1865.5, 1024, "안녕ㅎ", 1027, 1027, 1024, 1027],
++    [2167.8, 1024, "안녕하", 1027, 1027, 1024, 1027],
++    [2474.6, 1024, "안녕핫", 1027, 1027, 1024, 1027],
++    [2761.2, 1024, "안녕하세", 1028, 1028, 1024, 1028],
++    [3061.8, 1024, "안녕하셍", 1028, 1028, 1024, 1028],
++    [3380.6, 1024, "안녕하세요", 1029, 1029, 1024, 1029]
++   ],
++   "pc": "안녕하세요",
++   "pc194": "ㅇㄴㅎ세요"
++  },
++  {
++   "name": "안녕하세요",
++   "layout": "single vowel",
++   "recorded": "shipped/092 single/안녕하세요",
++   "covers": "vowels typed with two keys (ㅓ twice is ㅕ, ㅗ twice is ㅛ)",
++   "field": "31*1024",
++   "appTakes": "all",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [60.9, 1024, "ㅇ", 1025, 1025, 1024, 1025],
++    [383.6, 1024, "아", 1025, 1025, 1024, 1025],
++    [715.5, 1024, "안", 1025, 1025, 1024, 1025],
++    [2802.9, 1024, "안ㄴ", 1026, 1026, 1024, 1026],
++    [3096.9, 1024, "안너", 1026, 1026, 1024, 1026],
++    [3228.4, 1024, "안녀", 1026, 1026, 1024, 1026],
++    [3550.1, 1024, "안녕", 1026, 1026, 1024, 1026],
++    [3856.1, 1024, "안녕ㅎ", 1027, 1027, 1024, 1027],
++    [4136.5, 1024, "안녕하", 1027, 1027, 1024, 1027],
++    [4433.9, 1024, "안녕핫", 1027, 1027, 1024, 1027],
++    [4732.4, 1024, "안녕하세", 1028, 1028, 1024, 1028],
++    [5050.5, 1024, "안녕하셍", 1028, 1028, 1024, 1028],
++    [5326.4, 1024, "안녕하세오", 1029, 1029, 1024, 1029],
++    [5488.6, 1024, "안녕하세요", 1029, 1029, 1024, 1029]
++   ],
++   "pc": "안녕하세요",
++   "pc194": "ㅇㄴㅎ세오"
++  },
++  {
++   "name": "a sentence",
++   "layout": "10key",
++   "recorded": "proto-fix/000 10key/sentence 나는 학교에 간다",
++   "covers": "spaces between words, release build",
++   "field": "A*1024",
++   "appTakes": "bs",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [100.7, 1024, "ㄴ", 1025, 1025, 1024, 1025],
++    [367.8, 1024, "니", 1025, 1025, 1024, 1025],
++    [669.6, 1024, "나", 1025, 1025, 1024, 1025],
++    [973.3, 1024, "난", 1025, 1025, 1024, 1025],
++    [1267.5, 1024, "나느", 1026, 1026, 1024, 1026],
++    [1589.2, 1024, "나는", 1026, 1026, 1024, 1026],
++    [1863.6, 1024, "나는", 1026, 1026, -1, -1],
++    [2155.7, 1024, "나는 ", 1027, 1027, -1, -1],
++    [2555.1, 1024, "나는 ㅅ", 1028, 1028, 1027, 1028],
++    [2710.7, 1024, "나는 ㅎ", 1028, 1028, 1027, 1028],
++    [3010.8, 1024, "나는 히", 1028, 1028, 1027, 1028],
++    [3314.5, 1024, "나는 하", 1028, 1028, 1027, 1028],
++    [3639.3, 1024, "나는 학", 1028, 1028, 1027, 1028],
++    [5751, 1024, "나는 학ㄱ", 1029, 1029, 1027, 1029],
++    [6020.2, 1024, "나는 학ㄱㆍ", 1030, 1030, 1027, 1030],
++    [6327.1, 1024, "나는 학ㄱ：", 1030, 1030, 1027, 1030],
++    [6628, 1024, "나는 학교", 1029, 1029, 1027, 1029],
++    [6923.9, 1024, "나는 학굥", 1029, 1029, 1027, 1029],
++    [7212.9, 1024, "나는 학굥ㆍ", 1030, 1030, 1027, 1030],
++    [7547.9, 1024, "나는 학교어", 1030, 1030, 1027, 1030],
++    [7815.3, 1024, "나는 학교에", 1030, 1030, 1027, 1030],
++    [8110.9, 1024, "나는 학교에", 1030, 1030, -1, -1],
++    [8417.9, 1024, "나는 학교에 ", 1031, 1031, -1, -1],
++    [8817, 1024, "나는 학교에 ㄱ", 1032, 1032, 1031, 1032],
++    [9133.5, 1024, "나는 학교에 기", 1032, 1032, 1031, 1032],
++    [9434.2, 1024, "나는 학교에 가", 1032, 1032, 1031, 1032],
++    [9727.3, 1024, "나는 학교에 간", 1032, 1032, 1031, 1032],
++    [10018.9, 1024, "나는 학교에 간ㄷ", 1033, 1033, 1031, 1033],
++    [10328.6, 1024, "나는 학교에 간디", 1033, 1033, 1031, 1033],
++    [10627.5, 1024, "나는 학교에 간다", 1033, 1033, 1031, 1033]
++   ],
++   "pc": "나는 학교에 간다"
++  },
++  {
++   "name": "Backspace on the text of the PC, then a word",
++   "layout": "2set",
++   "recorded": "f-200b/004 2set/backspace on the filler then word",
++   "covers": "two Backspace keys on filler only (the framework deletes), then composing on a shorter filler",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "기존 문장",
++   "softKeys": [
++    [102.2, "Backspace"],
++    [600.3, "Backspace"]
++   ],
++   "values": [
++    [115.4, 1023, "", 1023, 1023, -1, -1],
++    [607, 1022, "", 1022, 1022, -1, -1],
++    [980.4, 1022, "ㅎ", 1023, 1023, 1022, 1023],
++    [1519.2, 1022, "하", 1023, 1023, 1022, 1023],
++    [1948.8, 1022, "한", 1023, 1023, 1022, 1023],
++    [2320.2, 1022, "한ㄱ", 1024, 1024, 1022, 1024],
++    [2605.8, 1022, "한그", 1024, 1024, 1022, 1024],
++    [2769.8, 1022, "한글", 1024, 1024, 1022, 1024]
++   ],
++   "pc": "기존 한글"
++  },
++  {
++   "name": "Backspace on the text of the PC, then a word",
++   "layout": "10key",
++   "recorded": "f-200b/001 10key/backspace on the filler then word",
++   "covers": "the same on Cheonjiin",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "기존 문장",
++   "softKeys": [
++    [61.1, "Backspace"],
++    [571.3, "Backspace"]
++   ],
++   "values": [
++    [62.4, 1023, "", 1023, 1023, -1, -1],
++    [572.7, 1022, "", 1022, 1022, -1, -1],
++    [854.4, 1022, "ㅅ", 1023, 1023, 1022, 1023],
++    [1046.1, 1022, "ㅎ", 1023, 1023, 1022, 1023],
++    [1341.6, 1022, "히", 1023, 1023, 1022, 1023],
++    [1644.8, 1022, "하", 1023, 1023, 1022, 1023],
++    [1931, 1022, "한", 1023, 1023, 1022, 1023],
++    [2231.9, 1022, "한ㄱ", 1024, 1024, 1022, 1024],
++    [2531.6, 1022, "한그", 1024, 1024, 1022, 1024],
++    [2843.8, 1022, "한근", 1024, 1024, 1022, 1024],
++    [3004.3, 1022, "한글", 1024, 1024, 1022, 1024]
++   ],
++   "pc": "기존 한글"
++  },
++  {
++   "name": "held Backspace on the text of the PC",
++   "layout": "2set",
++   "recorded": "f-200b/005 2set/held backspace on the filler",
++   "covers": "a key event every 50 ms, one filler character each",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "기존 문장 하나 더 그리고 조금 더 긴 글",
++   "softKeys": [
++    [427.9, "Backspace"],
++    [665.8, "Backspace"],
++    [685.4, "Backspace"],
++    [698.8, "Backspace"],
++    [711.7, "Backspace"],
++    [810, "Backspace"],
++    [861.4, "Backspace"],
++    [938.2, "Backspace"],
++    [963.8, "Backspace"],
++    [1026.3, "Backspace"],
++    [1172, "Backspace"],
++    [1198.1, "Backspace"],
++    [1258.2, "Backspace"],
++    [1396.6, "Backspace"],
++    [1423.1, "Backspace"],
++    [1595.5, "Backspace"],
++    [1622.7, "Backspace"],
++    [1629.5, "Backspace"]
++   ],
++   "values": [
++    [429.6, 1023, "", 1023, 1023, -1, -1],
++    [668.1, 1022, "", 1022, 1022, -1, -1],
++    [686.3, 1021, "", 1021, 1021, -1, -1],
++    [699.7, 1020, "", 1020, 1020, -1, -1],
++    [712, 1019, "", 1019, 1019, -1, -1],
++    [818.4, 1018, "", 1018, 1018, -1, -1],
++    [864.9, 1017, "", 1017, 1017, -1, -1],
++    [939.8, 1016, "", 1016, 1016, -1, -1],
++    [964.1, 1015, "", 1015, 1015, -1, -1],
++    [1027.6, 1014, "", 1014, 1014, -1, -1],
++    [1176, 1013, "", 1013, 1013, -1, -1],
++    [1199.4, 1012, "", 1012, 1012, -1, -1],
++    [1259.5, 1011, "", 1011, 1011, -1, -1],
++    [1410.7, 1010, "", 1010, 1010, -1, -1],
++    [1424.5, 1009, "", 1009, 1009, -1, -1],
++    [1611.5, 1008, "", 1008, 1008, -1, -1],
++    [1623, 1007, "", 1007, 1007, -1, -1],
++    [1629.8, 1006, "", 1006, 1006, -1, -1]
++   ],
++   "pc": "기존 문장"
++  },
++  {
++   "name": "Backspace inside a syllable",
++   "layout": "10key",
++   "recorded": "hid/005 10key/backspace inside a syllable",
++   "covers": "the keyboard shortens what it composes: no key event",
++   "field": "31*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [54.4, 1024, "ㅅ", 1025, 1025, 1024, 1025],
++    [217.7, 1024, "ㅎ", 1025, 1025, 1024, 1025],
++    [527, 1024, "히", 1025, 1025, 1024, 1025],
++    [817.3, 1024, "하", 1025, 1025, 1024, 1025],
++    [1129.5, 1024, "한", 1025, 1025, 1024, 1025],
++    [1425.5, 1024, "한ㄱ", 1026, 1026, 1024, 1026],
++    [1729.3, 1024, "한그", 1026, 1026, 1024, 1026],
++    [2020.9, 1024, "한근", 1026, 1026, 1024, 1026],
++    [2182.9, 1024, "한글", 1026, 1026, 1024, 1026],
++    [2680.7, 1024, "한그", 1026, 1026, 1024, 1026],
++    [2976.2, 1024, "한긍", 1026, 1026, 1024, 1026],
++    [3137.6, 1024, "한금", 1026, 1026, 1024, 1026]
++   ],
++   "pc": "한금"
++  },
++  {
++   "name": "a finished word, Backspaces, a word",
++   "layout": "2set",
++   "recorded": "f-200b/003 2set/finished word then backspaces then word",
++   "covers": "Backspace keys on typed text",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [
++    [2965.5, "Backspace"],
++    [3407.7, "Backspace"]
++   ],
++   "values": [
++    [85.1, 1024, "ㅎ", 1025, 1025, 1024, 1025],
++    [403, 1024, "하", 1025, 1025, 1024, 1025],
++    [1180.6, 1024, "한", 1025, 1025, 1024, 1025],
++    [1315.4, 1024, "한ㄱ", 1026, 1026, 1024, 1026],
++    [1562.9, 1024, "한그", 1026, 1026, 1024, 1026],
++    [1732.2, 1024, "한글", 1026, 1026, 1024, 1026],
++    [1957, 1024, "한글", 1026, 1026, -1, -1],
++    [1965.2, 1024, "한글 ", 1027, 1027, -1, -1],
++    [2982.2, 1024, "한글", 1026, 1026, -1, -1],
++    [3409.1, 1024, "한", 1025, 1025, -1, -1],
++    [3824.7, 1024, "한ㄴ", 1026, 1026, 1025, 1026],
++    [4128.9, 1024, "한나", 1026, 1026, 1025, 1026],
++    [4725.3, 1024, "한남", 1026, 1026, 1025, 1026],
++    [4733.4, 1024, "한나무", 1027, 1027, 1025, 1027]
++   ],
++   "pc": "한나무"
++  },
++  {
++   "name": "two quick spaces after a word",
++   "layout": "2set",
++   "recorded": "hid/017 2set/word then two spaces",
++   "covers": "the full stop of the keyboard",
++   "field": "31*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [58.5, 1024, "ㅎ", 1025, 1025, 1024, 1025],
++    [375.5, 1024, "하", 1025, 1025, 1024, 1025],
++    [678.6, 1024, "한", 1025, 1025, 1024, 1025],
++    [965.5, 1024, "한ㄱ", 1026, 1026, 1024, 1026],
++    [1269.3, 1024, "한그", 1026, 1026, 1024, 1026],
++    [1586.6, 1024, "한글", 1026, 1026, 1024, 1026],
++    [1873.6, 1024, "한글", 1026, 1026, -1, -1],
++    [1880.8, 1024, "한글 ", 1027, 1027, -1, -1],
++    [2191.2, 1024, "한글. ", 1028, 1028, -1, -1]
++   ],
++   "pc": "한글. "
++  },
++  {
++   "name": "Enter twice, then a word",
++   "layout": "10key",
++   "recorded": "hid/004 10key/enter enter word",
++   "covers": "the Enter key of the keyboard as a key event: the engine puts the line break into the field",
++   "field": "31*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [
++    [51.9, "Enter"],
++    [369.5, "Enter"]
++   ],
++   "values": [
++    [61.2, 1024, "\n", 1025, 1025, -1, -1],
++    [373, 1024, "\n\n", 1026, 1026, -1, -1],
++    [665, 1024, "\n\nㅅ", 1027, 1027, 1026, 1027],
++    [815.5, 1024, "\n\nㅎ", 1027, 1027, 1026, 1027],
++    [1112.4, 1024, "\n\n히", 1027, 1027, 1026, 1027],
++    [1412.6, 1024, "\n\n하", 1027, 1027, 1026, 1027],
++    [1717.1, 1024, "\n\n한", 1027, 1027, 1026, 1027],
++    [2019.3, 1024, "\n\n한ㄱ", 1028, 1028, 1026, 1028],
++    [2315.3, 1024, "\n\n한그", 1028, 1028, 1026, 1028],
++    [2618.7, 1024, "\n\n한근", 1028, 1028, 1026, 1028],
++    [2782.1, 1024, "\n\n한글", 1028, 1028, 1026, 1028]
++   ],
++   "pc": "\n\n한글"
++  },
++  {
++   "name": "a suggestion picked",
++   "layout": "2set",
++   "recorded": "f-200b/006 2set/suggestion 3 picked",
++   "covers": "the word is replaced by a longer one",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [214.3, 1024, "ㅇ", 1025, 1025, 1024, 1025],
++    [1386.2, 1024, "아", 1025, 1025, 1024, 1025],
++    [1427.3, 1024, "안", 1025, 1025, 1024, 1025],
++    [1473.2, 1024, "안ㄴ", 1026, 1026, 1024, 1026],
++    [1474.9, 1024, "안녀", 1026, 1026, 1024, 1026],
++    [1980, 1024, "안녕", 1026, 1026, 1024, 1026],
++    [2343.2, 1024, "안녕ㅎ", 1027, 1027, 1024, 1027],
++    [3065.8, 1024, "안녕하", 1027, 1027, 1024, 1027],
++    [11276.3, 1024, "안녕하십니까", 1030, 1030, -1, -1]
++   ],
++   "pc": "안녕하십니까"
++  },
++  {
++   "name": "hello world",
++   "layout": "en",
++   "recorded": "f-200b/008 en/hello world",
++   "covers": "English is composed word by word, too",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [55.9, 1024, "h", 1025, 1025, -1, -1],
++    [287.4, 1024, "he", 1026, 1026, -1, -1],
++    [464.3, 1024, "hel", 1027, 1027, -1, -1],
++    [658.7, 1024, "hell", 1028, 1028, -1, -1],
++    [860.1, 1024, "hello", 1029, 1029, -1, -1],
++    [1059.8, 1024, "hello ", 1030, 1030, -1, -1],
++    [1441.1, 1024, "hello w", 1031, 1031, -1, -1],
++    [1675.7, 1024, "hello wo", 1032, 1032, -1, -1],
++    [1676.8, 1024, "hello wor", 1033, 1033, -1, -1],
++    [1856.3, 1024, "hello worl", 1034, 1034, -1, -1],
++    [2054.2, 1024, "hello world", 1035, 1035, -1, -1],
++    [2282.1, 1024, "hello world ", 1036, 1036, -1, -1]
++   ],
++   "pc": "hello world "
++  },
++  {
++   "name": "abc, five Backspaces",
++   "layout": "en",
++   "recorded": "f-200b/009 en/abc backspace x5",
++   "covers": "English Backspace: composing text shrinks, then deleteSurroundingText on the filler",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "기존",
++   "softKeys": [
++    [2594.3, "Backspace"],
++    [3005.5, "Backspace"]
++   ],
++   "values": [
++    [139.1, 1024, "a", 1025, 1025, -1, -1],
++    [370.8, 1024, "ab", 1026, 1026, -1, -1],
++    [556.4, 1024, "abc", 1027, 1027, -1, -1],
++    [1037.1, 1024, "ab", 1026, 1026, -1, -1],
++    [1499.5, 1024, "a", 1025, 1025, -1, -1],
++    [1975.7, 1024, "", 1024, 1024, -1, -1],
++    [2598.1, 1023, "", 1023, 1023, -1, -1],
++    [3007.7, 1022, "", 1022, 1022, -1, -1]
++   ],
++   "pc": ""
++  },
++  {
++   "name": "swipe on Backspace after hello, then a",
++   "layout": "en",
++   "recorded": "f-200b/013 en/delete swipe after hello",
++   "covers": "a word deleted at once",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [95.7, 1024, "h", 1025, 1025, -1, -1],
++    [296.5, 1024, "he", 1026, 1026, -1, -1],
++    [469.6, 1024, "hel", 1027, 1027, -1, -1],
++    [669.6, 1024, "hell", 1028, 1028, -1, -1],
++    [860.8, 1024, "hello", 1029, 1029, -1, -1],
++    [1651.9, 1024, "hello", 1024, 1029, -1, -1],
++    [1725.8, 1024, "", 1024, 1024, -1, -1],
++    [2385.5, 1024, "a", 1025, 1025, -1, -1]
++   ],
++   "pc": "a"
++  },
++  {
++   "name": "glide hello",
++   "layout": "en",
++   "recorded": "f-200b/018 en/glide hello",
++   "covers": "a word in one value",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [592.7, 1024, "hello", 1029, 1029, -1, -1]
++   ],
++   "pc": "hello"
++  },
++  {
++   "name": "slide on the space bar, then a space",
++   "layout": "2set",
++   "recorded": "f-200b/007 2set/slide on space on the filler, then a space",
++   "covers": "the caret inside the filler: the space is typed there",
++   "field": "200B*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [394.9, 1024, "", 1020, 1020, -1, -1],
++    [1260.4, 1020, " ​​​​", 1021, 1021, -1, -1]
++   ],
++   "pc": " "
++  },
++  {
++   "name": "a letter right behind the last Backspace",
++   "layout": "2set",
++   "recorded": "proto-newline/034 2set/quick backspaces then word, 60 ms",
++   "covers": "the letter was built on the field before the app's deletion arrived: a filler character comes back with it (the lab's first prototype, with a line break as filler, sent a Return here)",
++   "field": "A*1024",
++   "appTakes": "bs",
++   "pcBefore": "PC글자 ab",
++   "softKeys": [
++    [80.2, "Backspace"],
++    [168.3, "Backspace"],
++    [340.9, "Backspace"]
++   ],
++   "values": [
++    [89.5, 1023, "", 1023, 1023, -1, -1],
++    [169.7, 1022, "", 1022, 1022, -1, -1],
++    [341.9, 1021, "", 1021, 1021, -1, -1],
++    [358.1, 1022, "ㅎ", 1023, 1023, 1022, 1023],
++    [367.2, 1022, "하", 1023, 1023, 1022, 1023]
++   ],
++   "pc": "PC글자하"
++  },
++  {
++   "name": "a value that crossed a start-over",
++   "layout": "2set",
++   "recorded": "step5-hid 2set finished (enter), reset, then 한글",
++   "covers": "the keyboard committed a line break while the app started the field over; the value built on the old text arrives after it and must not be sent again (1.4 s late on the debug emulator)",
++   "field": "31*1024",
++   "appTakes": "hid",
++   "pcBefore": "",
++   "softKeys": [],
++   "values": [
++    [89, 1024, "ㄱ", 1025, 1025, 1024, 1025],
++    [426, 1024, "가", 1025, 1025, 1024, 1025],
++    [1457, 1024, "가", 1025, 1025, -1, -1],
++    [1530, 1024, "", 1024, 1024, -1, -1],
++    [2933, 1024, "가\n", 1026, 1026, -1, -1, 0],
++    [3449, 1024, "ㅎ", 1025, 1025, 1024, 1025],
++    [3731, 1024, "하", 1025, 1025, 1024, 1025],
++    [4069, 1024, "한", 1025, 1025, 1024, 1025],
++    [4421, 1024, "한ㄱ", 1026, 1026, 1024, 1026],
++    [4691, 1024, "한그", 1026, 1026, 1024, 1026],
++    [4983, 1024, "한글", 1026, 1026, 1024, 1026]
++   ],
++   "commands": [
++    [1523, "reset"]
++   ],
++   "pc": "가한글"
++  }
++ ]
++}
+\ No newline at end of file
+diff --git a/flutter/test/soft_keyboard_mirror_test.dart b/flutter/test/soft_keyboard_mirror_test.dart
+new file mode 100644
+index 0000000..783b01c
+--- /dev/null
++++ b/flutter/test/soft_keyboard_mirror_test.dart
+@@ -0,0 +1,214 @@
++import 'dart:convert';
++import 'dart:io';
++
++import 'package:flutter/services.dart';
++import 'package:flutter_hbb/models/soft_keyboard_input.dart';
++import 'package:flutter_hbb/models/soft_keyboard_mirror.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++final zwsp = String.fromCharCode(0x200B);
++
++/// The field of [mirror] after [deleted] Backspaces on it, with [text] typed.
++TextEditingValue typed(SoftKeyboardMirror mirror, String text,
++    {int deleted = 0, bool composing = false}) {
++  final field = mirror.fieldText;
++  final start = field.length - deleted;
++  return TextEditingValue(
++    text: field.substring(0, start) + text,
++    selection: TextSelection.collapsed(offset: start + text.length),
++    composing: composing
++        ? TextRange(start: start, end: start + text.length)
++        : TextRange.empty,
++  );
++}
++
++/// A recorded value in the app's own field text [field], which may be longer
++/// than the [recorded] characters of the field of the run.
++TextEditingValue fieldValue(List row, String field, int recorded) {
++  final shift = field.length - recorded;
++  int at(Object? offset) => (offset as int) < 0 ? offset : offset + shift;
++  return TextEditingValue(
++    text: field.substring(0, at(row[1])) + (row[2] as String),
++    selection: TextSelection(baseOffset: at(row[3]), extentOffset: at(row[4])),
++    composing: TextRange(start: at(row[5]), end: at(row[6])),
++  );
++}
++
++void apply(List<int> pc, SoftKeyboardEdit? edit) {
++  if (edit == null) return;
++  for (var i = 0; i < edit.backspaces && pc.isNotEmpty; ++i) {
++    pc.removeLast();
++  }
++  pc.addAll(edit.text.runes);
++}
++
++// What 1.9.4 sent for the same texts: it compared only their lengths.
++String lengthRule194(Iterable<String> texts, String field) {
++  final pc = <int>[];
++  var old = field;
++  for (final text in texts) {
++    if (text.length < old.length) {
++      if (pc.isNotEmpty) pc.removeLast();
++    } else if (text.length > old.length) {
++      pc.addAll(text.substring(old.length).runes);
++    }
++    old = text;
++  }
++  return String.fromCharCodes(pc);
++}
++
++void main() {
++  final file = File(Platform.environment['ANDROID_KEYBOARD_FIXTURES'] ??
++      'test/fixtures/android_keyboard.json');
++  final sequences =
++      (jsonDecode(file.readAsStringSync())['sequences'] as List).cast<Map>();
++
++  // What Gboard did to the hidden field (Android emulator, real touches).
++  for (final s in sequences) {
++    test('replay ${s['layout']}: ${s['name']}', () {
++      final mirror = SoftKeyboardMirror();
++      final fields = [mirror.fieldText];
++      // "200B*1024": the character and the length of the run's field.
++      final recorded = int.parse((s['field'] as String).split('*').last);
++      final pc = (s['pcBefore'] as String).runes.toList();
++      final events = [
++        ...(s['values'] as List).cast<List>(),
++        ...((s['commands'] ?? const []) as List).cast<List>()
++      ]..sort((a, b) => (a[0] as num).compareTo(b[0] as num));
++      for (final event in events) {
++        if (event.length == 2) {
++          fields.add(mirror.startOver());
++          continue;
++        }
++        final edit = mirror.update(fieldValue(
++            event,
++            event.length > 7 ? fields[event[7] as int] : fields.last,
++            recorded));
++        expect(
++            edit?.text.codeUnits.any(isSoftKeyboardFiller) ?? false, isFalse);
++        apply(pc, edit);
++      }
++      expect(String.fromCharCodes(pc), s['pc']);
++    });
++  }
++
++  test('the length rule of 1.9.4 loses the syllables of the same values', () {
++    final field = '1' * 1024;
++    for (final s in sequences.where((s) => s['pc194'] != null)) {
++      final texts = (s['values'] as List)
++          .map((row) => field.substring(0, row[1] as int) + (row[2] as String));
++      expect(lengthRule194(texts, field), s['pc194'], reason: '${s['name']}');
++      expect(s['pc194'], isNot(s['pc']));
++    }
++  });
++
++  test('the field holds only characters that are never sent', () {
++    final mirror = SoftKeyboardMirror();
++    final first = mirror.fieldText;
++    expect(first.length, kSoftKeyboardFillerLength);
++    expect(first.codeUnits.every(isSoftKeyboardFiller), isTrue);
++    expect(mirror.isUntouched(typed(mirror, '')), isTrue);
++    expect(mirror.update(typed(mirror, '')), isNull);
++    // Android tells the keyboard about a new text only when the caret moves
++    // with it: the next text has another length.
++    final second = mirror.startOver();
++    expect(second.length, isNot(first.length));
++    expect(second.codeUnits.every(isSoftKeyboardFiller), isTrue);
++    expect(mirror.isUntouched(typed(mirror, '')), isTrue);
++    expect(mirror.isStale('$first가'), isTrue);
++    expect(mirror.isStale('$second가'), isFalse);
++    expect(mirror.startOver().length, isNot(second.length));
++  });
++
++  test('a value built on a text the app has replaced is not sent', () {
++    final mirror = SoftKeyboardMirror();
++    final old = mirror.fieldText;
++    expect(mirror.update(typed(mirror, '가', composing: true)),
++        (backspaces: 0, text: '가'));
++    mirror.startOver();
++    expect(
++        mirror.update(TextEditingValue(
++            text: '$old가\n',
++            selection: TextSelection.collapsed(offset: old.length + 2))),
++        isNull);
++    expect(mirror.update(typed(mirror, '한', composing: true)),
++        (backspaces: 0, text: '한'));
++  });
++
++  test('Backspace on filler deletes on the PC, filler that comes back does not',
++      () {
++    final mirror = SoftKeyboardMirror();
++    expect(mirror.update(typed(mirror, '', deleted: 1)),
++        (backspaces: 1, text: ''));
++    // The keyboard built ㅎ on the field before the deletion reached it.
++    expect(mirror.update(typed(mirror, 'ㅎ', composing: true)),
++        (backspaces: 0, text: 'ㅎ'));
++    expect(mirror.update(typed(mirror, '하', deleted: 1, composing: true)),
++        (backspaces: 1, text: '하'));
++    expect(mirror.update(typed(mirror, '', deleted: 3)),
++        (backspaces: 3, text: ''));
++    expect(mirror.fillerLeft, kSoftKeyboardFillerLength - 3);
++    // A word deletion takes much filler at once.
++    expect(mirror.update(typed(mirror, '', deleted: 500)),
++        (backspaces: kMaxSoftKeyboardFillerBackspaces, text: ''));
++    expect(mirror.fillerRunsLow, isFalse);
++    mirror.update(typed(mirror, '', deleted: 513));
++    expect(mirror.fillerRunsLow, isTrue);
++    mirror.startOver();
++    expect(mirror.fillerRunsLow, isFalse);
++    final other = SoftKeyboardMirror();
++    other.update(typed(other, 'hello'));
++    expect(other.update(typed(other, 'a', deleted: 1000)),
++        (backspaces: 5, text: 'a'));
++    // Typed text that went is deleted on the PC in full, however long: a
++    // swipe on the Backspace key took 39 characters at once (Gboard).
++    final long = SoftKeyboardMirror();
++    long.update(typed(long, 'please send the report by Friday, thanks'));
++    expect(long.update(typed(long, 'p')), (backspaces: 39, text: ''));
++  });
++
++  test('the line break of pasted CR LF is one Return and one Backspace', () {
++    final mirror = SoftKeyboardMirror();
++    expect(mirror.update(typed(mirror, 'one\r\ntwo')),
++        (backspaces: 0, text: 'one\ntwo'));
++    // The keyboard deleted back to the CR.
++    expect(mirror.update(typed(mirror, 'one\r')), (backspaces: 4, text: ''));
++  });
++
++  test('a filler character behind the text is not sent', () {
++    final mirror = SoftKeyboardMirror();
++    final field = mirror.fieldText;
++    // The caret stood inside the filler (slide on the space bar).
++    expect(
++        mirror.update(TextEditingValue(
++            text: '${field.substring(0, 1020)} ${zwsp * 4}',
++            selection: const TextSelection.collapsed(offset: 1021))),
++        (backspaces: 0, text: ' '));
++  });
++
++  test('one Backspace for an emoji, one for each other code point', () {
++    final mirror = SoftKeyboardMirror();
++    mirror.update(typed(mirror, '가\u{2764}\u{FE0F}'));
++    expect(mirror.update(typed(mirror, '가')), (backspaces: 1, text: ''));
++    mirror.update(typed(mirror, '가e\u{301}'));
++    expect(mirror.update(typed(mirror, '가')), (backspaces: 2, text: ''));
++    mirror.update(typed(mirror, '가\u{1F600}'));
++    expect(mirror.update(typed(mirror, '가\u{1F601}')),
++        (backspaces: 1, text: '\u{1F601}'));
++  });
++
++  test('a key of the soft keyboard has no USB usage', () {
++    // Backspace and Enter of Gboard, Backspace of a real keyboard.
++    expect(isSoftKeyboardKey(0x1100000043), isTrue);
++    expect(isSoftKeyboardKey(0x1100000042), isTrue);
++    expect(isSoftKeyboardKey(0x0007002a), isFalse);
++  });
++
++  test('the log line of a value', () {
++    final mirror = SoftKeyboardMirror();
++    expect(
++        describeSoftKeyboardMirrorValue(
++            typed(mirror, '한글', deleted: 2, composing: true)),
++        'G1 F1022 "한글" sel 1024 comp 1022-1024');
++  });
++}

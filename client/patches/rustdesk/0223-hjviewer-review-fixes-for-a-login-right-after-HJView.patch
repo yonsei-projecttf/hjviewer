@@ -1,0 +1,344 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:18:53 +0900
+Subject: [PATCH 223/259] hjviewer: review fixes for a login right after
+ HJViewer was opened again
+
+What could happen: on an installed Windows PC whose HJViewer had ended, a
+person opens it and logs in, but the PC does not get into their list.
+- In a Windows account that had never opened HJViewer, when the login goes
+  out before the woken server is up (a password manager fills it in at once):
+  the window has no device key yet, so the login goes unsigned, and hjv-api
+  binds no PC by such a login.
+- In one that has a key pair of its own from before HJViewer was installed,
+  and a login: every login from that window was signed with that pair, and
+  hjv-api did not bind the PC, until HJViewer was closed and opened again.
+
+Why: a window knows its PC by the ID and the key in the service's config,
+which src/server.rs start_server takes over. While the server was always up
+that was done at once; after a wake it is at start_server's next look, a
+second or more later, and the hand-over (server_there) was asked for only
+after the login's answer. In the second case the login's ticket is renewed
+as soon as the window opens (src/hjviewer_access.rs renew), which reads the
+profile's own pair, and hbb_common keeps the first pair a process reads
+(Config::get_existing_key_pair): Config::set drops it on macOS only.
+
+What changes:
+- src/hjviewer_idle/win.rs config_synced: server_there, and this process then
+  has the service's config, asked for on the same pipe as start_server asks.
+  seal_login (src/hjviewer_account/api.rs) waits for it before it reads the
+  ID and the key, and guest.rs this_pc before it reads them for a ticket.
+- On Windows a login and a ticket request read the key from the config as it
+  is now (device_key_pair).
+
+Left alone: libs/hbb_common and start_server. Where the server is up and has
+its key, so on every bound PC, a login costs two questions on the pipe and
+names the same ID and key as before. In a session the service does not serve,
+or with the service stopped, it goes out at once as before. If no server
+comes in about 10 s it goes out as before too, and the PC may stay unbound:
+log out and in again. Linux, macOS and the phones are as they were.
+
+Tests: a_login_names_the_pc_by_the_services_id fails without the change of
+seal_login; the_device_key_is_the_configs_own holds the field that
+hbb_common keeps private, by its name and form. Both cases were run on Linux
+with win.rs, hbb_common's Config, and processes and sockets in the place of
+the service, its server and the pipes: the PC was named wrong before and is
+named right now. For Windows it was type-checked (x86_64-pc-windows-msvc),
+not run.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/hjviewer_access.rs       |  2 +-
+ src/hjviewer_access/guest.rs |  4 +-
+ src/hjviewer_account/api.rs  | 76 +++++++++++++++++++++++++++++++++++-
+ src/hjviewer_account/mod.rs  |  4 +-
+ src/hjviewer_idle.rs         |  5 ++-
+ src/hjviewer_idle/win.rs     | 47 +++++++++++++++++++---
+ 6 files changed, 124 insertions(+), 14 deletions(-)
+
+diff --git a/src/hjviewer_access.rs b/src/hjviewer_access.rs
+index bedc48e..6f8ca16 100644
+--- a/src/hjviewer_access.rs
++++ b/src/hjviewer_access.rs
+@@ -1064,7 +1064,7 @@ fn device() -> Option<Device> {
+     if cfg!(any(target_os = "android", target_os = "ios")) {
+         return None;
+     }
+-    let (sk, pk) = Config::get_existing_key_pair()?;
++    let (sk, pk) = crate::hjviewer_account::device_key_pair()?;
+     let _ = hbb_common::sodiumoxide::init();
+     Some(Device {
+         id: Config::get_id(),
+diff --git a/src/hjviewer_access/guest.rs b/src/hjviewer_access/guest.rs
+index c4dc2b9..899ce10 100644
+--- a/src/hjviewer_access/guest.rs
++++ b/src/hjviewer_access/guest.rs
+@@ -511,11 +511,11 @@ fn holds_staff(answer: &Value, pinned: &[(u32, [u8; 32])], device: &Device, now:
+ 
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
+ fn this_pc(password: &str, secret: Secret) -> Result<(u64, bool), Failure> {
+-    let device = device().ok_or(Failure::Config)?;
+     #[cfg(windows)]
+-    if !crate::hjviewer_idle::server_there() {
++    if !crate::hjviewer_idle::config_synced() {
+         return Err(Failure::Network);
+     }
++    let device = device().ok_or(Failure::Config)?;
+     let answer = exchange("pc", &device.id, password, Some(&device), secret)?;
+     let now = super::unix_now();
+     let Some(held) = Held::issued(&answer, now).filter(Held::registers) else {
+diff --git a/src/hjviewer_account/api.rs b/src/hjviewer_account/api.rs
+index 7fa7764..bf9aef7 100644
+--- a/src/hjviewer_account/api.rs
++++ b/src/hjviewer_account/api.rs
+@@ -201,6 +201,11 @@ trait Env {
+     fn load_key(&self) -> Result<Option<AccountKey>, Unavailable>;
+     fn store_key(&self, key: &AccountKey) -> ResultType<()>;
+     fn forget_key(&self);
++    /// this PC's ID as its installed service has it, which is asked for before the device key is;
++    /// None: the ID the app sent
++    fn service_id(&self) -> Option<String> {
++        None
++    }
+     /// the device key the login signs with (the one registered with hbbs), if there is one
+     fn device_key(&self) -> Option<sign::SecretKey>;
+     fn installed(&self) -> bool;
+@@ -263,8 +268,13 @@ impl Env for App {
+         keystore::forget()
+     }
+ 
++    #[cfg(windows)]
++    fn service_id(&self) -> Option<String> {
++        crate::hjviewer_idle::config_synced().then(Config::get_id)
++    }
++
+     fn device_key(&self) -> Option<sign::SecretKey> {
+-        Config::get_existing_key_pair().and_then(|(sk, _)| sign::SecretKey::from_slice(&sk))
++        device_key_pair().and_then(|(sk, _)| sign::SecretKey::from_slice(&sk))
+     }
+ 
+     fn installed(&self) -> bool {
+@@ -320,6 +330,26 @@ fn lock(env: &impl Env) -> MutexGuard<'_, State> {
+     env.state().lock().unwrap_or_else(|e| e.into_inner())
+ }
+ 
++/// This device's key pair (secret, public), the one hbbs has for its ID. On Windows as the config
++/// has it now: hbb_common keeps the first pair a process read (only macOS drops it in
++/// Config::set), which a window that came up before the service's server read from the Windows
++/// user's own profile.
++pub(crate) fn device_key_pair() -> Option<(Vec<u8>, Vec<u8>)> {
++    #[cfg(windows)]
++    if let Some(pair) = key_pair_of(&Config::get()) {
++        return Some(pair);
++    }
++    Config::get_existing_key_pair()
++}
++
++/// The key pair in a config, a private field of hbb_common's.
++#[cfg(any(windows, test))]
++fn key_pair_of(config: &Config) -> Option<(Vec<u8>, Vec<u8>)> {
++    let mut config = serde_json::to_value(config).ok()?;
++    let pair = serde_json::from_value::<(Vec<u8>, Vec<u8>)>(config.get_mut("key_pair")?.take());
++    pair.ok().filter(|(sk, _)| !sk.is_empty())
++}
++
+ /// H13 (ui_interface.rs http_request): an account request's body and header as they go out; None
+ /// to send nothing, when the account key cannot be used right now (a locked iPhone), so that the
+ /// request fails without logging the app out.
+@@ -536,6 +566,9 @@ fn seal_login(env: &impl Env, body: &str) -> Seal {
+     let Some(seal_pk) = env.seal_pubkey() else {
+         return Seal::Failed;
+     };
++    if let Some(id) = env.service_id() {
++        login.insert("id".to_owned(), id.into());
++    }
+     let id = login
+         .get("id")
+         .and_then(Value::as_str)
+@@ -992,6 +1025,7 @@ mod tests {
+         /// what reached hjviewer_access: each login's access ticket, and the logins that ended
+         tickets: RefCell<Vec<Option<Value>>>,
+         ended: Cell<usize>,
++        service_id: RefCell<Option<String>>,
+     }
+ 
+     impl Fake {
+@@ -1007,6 +1041,7 @@ mod tests {
+                 state: Mutex::new(State::new()),
+                 tickets: RefCell::new(Vec::new()),
+                 ended: Cell::new(0),
++                service_id: RefCell::new(None),
+             }
+         }
+ 
+@@ -1079,6 +1114,9 @@ mod tests {
+         fn forget_key(&self) {
+             *self.stored.borrow_mut() = Ok(None);
+         }
++        fn service_id(&self) -> Option<String> {
++            self.service_id.borrow().clone()
++        }
+         fn device_key(&self) -> Option<sign::SecretKey> {
+             Some(device_key(&PC_SEED))
+         }
+@@ -1271,6 +1309,42 @@ mod tests {
+         assert_eq!(failed.stored_key(), before);
+     }
+ 
++    #[test]
++    fn a_login_names_the_pc_by_the_services_id() {
++        // a window opened a moment ago sends the ID of its Windows user's own profile
++        let pc = Fake::new();
++        *pc.service_id.borrow_mut() = Some(PC_ID.to_owned());
++        pc.randoms.borrow_mut().push(REQ_POST.n);
++        let login = Some(login_body("account"));
++        let (body, _) = prepare(&pc, &url("/api/login"), "post", login, json_header()).unwrap();
++        let body = body.unwrap();
++        let sent: Value = serde_json::from_str(&body).unwrap();
++        let sealed = sealed_of(&body);
++        let payload: Value = serde_json::from_slice(&open(&sealed)).unwrap();
++        assert_eq!(
++            (&sent["id"], &payload["id"]),
++            (&json!(PC_ID), &json!(PC_ID))
++        );
++        let sig = STANDARD
++            .decode(sent["hjv"]["sig"].as_str().unwrap())
++            .unwrap();
++        assert!(sign::verify_detached(
++            &sign::Signature::from_bytes(&sig).unwrap(),
++            &login_message(PC_ID, T, CKEY_N, &sealed, true, "windows"),
++            &device_key(&PC_SEED).public_key()
++        ));
++    }
++
++    #[test]
++    fn the_device_key_is_the_configs_own() {
++        let key = device_key(&PC_SEED);
++        let pair = (key.0.to_vec(), key.public_key().0.to_vec());
++        let config = json!({ "id": PC_ID, "key_pair": [pair.0, pair.1] });
++        let config = serde_json::from_value::<Config>(config).unwrap();
++        assert_eq!(key_pair_of(&config), Some(pair));
++        assert_eq!(key_pair_of(&Config::default()), None);
++    }
++
+     #[test]
+     fn seal_and_device_signature_are_hjv_apis() {
+         let sk = box_::SecretKey::from_slice(&STANDARD.decode(SEAL_SK).unwrap()).unwrap();
+diff --git a/src/hjviewer_account/mod.rs b/src/hjviewer_account/mod.rs
+index 92889dd..0999ff4 100644
+--- a/src/hjviewer_account/mod.rs
++++ b/src/hjviewer_account/mod.rs
+@@ -36,8 +36,8 @@ mod support;
+ pub(crate) mod vectors;
+ 
+ pub(crate) use api::{
+-    account_tls, hide_account_name, observe_account_response, prepare_account_request,
+-    proof_header, server_time, set_common,
++    account_tls, device_key_pair, hide_account_name, observe_account_response,
++    prepare_account_request, proof_header, server_time, set_common,
+ };
+ pub(crate) use ctl::{key_proof, note_peer_key, take_proof_sent, LoginContext, ProofDecision};
+ pub(crate) use grant::{grant_valid_at, staff_login, verify_grant, Grant};
+diff --git a/src/hjviewer_idle.rs b/src/hjviewer_idle.rs
+index b54dae5..b57f01b 100644
+--- a/src/hjviewer_idle.rs
++++ b/src/hjviewer_idle.rs
+@@ -12,8 +12,9 @@
+ mod win;
+ #[cfg(windows)]
+ pub(crate) use win::{
+-    reported, server_there, service_asked, service_asleep, service_pass, service_turn, start_watch,
+-    tray_hides, tray_looks, tray_sees_server, window_says, window_starts, window_state,
++    config_synced, reported, server_there, service_asked, service_asleep, service_pass,
++    service_turn, start_watch, tray_hides, tray_looks, tray_sees_server, window_says,
++    window_starts, window_state,
+ };
+ 
+ /// main_get_common / main_set_common key of the window's side.
+diff --git a/src/hjviewer_idle/win.rs b/src/hjviewer_idle/win.rs
+index 966378e..25cb489 100644
+--- a/src/hjviewer_idle/win.rs
++++ b/src/hjviewer_idle/win.rs
+@@ -4,6 +4,7 @@
+ use super::{asks, manages, opens_window, stays, Clock, Facts, Service, END, EXIT};
+ use crate::ipc::{self, Data};
+ use hbb_common::{
++    config::{Config, Config2},
+     log,
+     tokio::{
+         self,
+@@ -380,26 +381,42 @@ pub(crate) fn window_says(word: &str) {
+ }
+ 
+ /// Before something goes to the server over the main pipe (a login's request in
+-/// hjviewer_account's write_service_options, a ticket in hjviewer_access's this_pc, a command
+-/// of core_main.rs): whether the server answers, after waking a sleeping service and waiting
+-/// REACH at most for its server. True at once where no service of this HJViewer can sleep.
++/// hjviewer_account's write_service_options, a command of core_main.rs): whether the server
++/// answers, after waking a sleeping service and waiting REACH at most for its server. True at
++/// once where no service of this HJViewer can sleep.
+ pub(crate) fn server_there() -> bool {
++    there(false)
++}
++
++/// server_there, and this process then has the service's config: before hjv-api hears of this PC
++/// by its ID and its key (a login in hjviewer_account's seal_login, a ticket in
++/// hjviewer_access's this_pc). server.rs start_server takes the config over too, but looks for a
++/// woken service's server only once a second; until then both are the Windows user's own.
++pub(crate) fn config_synced() -> bool {
++    there(true)
++}
++
++fn there(sync: bool) -> bool {
+     if !installed_here() {
+         return true;
+     }
+     // reach starts a runtime of its own, and the caller may be on one
+-    std::thread::spawn(reach).join().unwrap_or(false)
++    std::thread::spawn(move || reach(sync))
++        .join()
++        .unwrap_or(false)
+ }
+ 
+ #[tokio::main(flavor = "current_thread")]
+-async fn reach() -> bool {
++async fn reach(sync: bool) -> bool {
+     let until = Instant::now() + REACH;
+     let mut looks = 0u32;
+     loop {
+         if let Ok(mut pipe) = ipc::connect(1000, "").await {
+             // what comes next is use: the five minutes start over. Only an answer counts, as the
+             // pipe also opens in a Windows session whose words the server does not take
+-            if report(&mut pipe, true, false).await.is_some() {
++            if report(&mut pipe, true, false).await.is_some()
++                && (!sync || take_config(&mut pipe).await)
++            {
+                 return true;
+             }
+         }
+@@ -419,6 +436,24 @@ async fn reach() -> bool {
+     }
+ }
+ 
++/// As server.rs start_server.
++async fn take_config<T>(pipe: &mut ipc::ConnectionTmpl<T>) -> bool
++where
++    T: AsyncRead + AsyncWrite + Unpin,
++{
++    let asked = hbb_common::timeout(1000, pipe.send(&Data::SyncConfig(None))).await;
++    if !matches!(asked, Ok(Ok(()))) {
++        return false;
++    }
++    let Ok(Some(Data::SyncConfig(Some(configs)))) = pipe.next_timeout(1000).await else {
++        return false;
++    };
++    let (config, config2) = *configs;
++    Config::set(config);
++    Config2::set(config2);
++    true
++}
++
+ // ---- the tray ----
+ 
+ static TRAY_HIDES: AtomicBool = AtomicBool::new(false);

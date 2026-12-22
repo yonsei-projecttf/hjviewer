@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:38:38 +0900
+Subject: [PATCH 197/259] hjviewer: the PC lifts held keys when its keyboard
+ permission is switched off
+
+Switching the keyboard permission off in the connection window stopped new keys but left the
+pressed ones down: with a second session connected, or the remote pointer shown, for about
+six minutes, and on a portable PC with granted rights until somebody pressed that key. The
+input thread now gets a ReleaseKeys message at that moment, for an authorized connection.
+
+Backported from rustdesk/rustdesk dff642df15a7cbb21da025bd2c08879df464c8a9 (fix(input): release held keys when the host turns keyboard permission off (#17692)), by rustdesk.
+Against upstream's diff: the hunk of the permission switch placed by hand after
+"conn.keyboard = enabled;", where our context differs; the changed lines are upstream's.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/server/connection.rs    | 7 +++++++
+ src/server/input_service.rs | 7 +++++++
+ 2 files changed, 14 insertions(+)
+
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index b455c47..df3d25e 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -263,6 +263,8 @@ enum MessageInput {
+     Key((KeyEvent, bool)),
+     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     Pointer((PointerDeviceEvent, i32)),
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
++    ReleaseKeys,
+     BlockOn,
+     BlockOff,
+ }
+@@ -818,6 +820,10 @@ impl Connection {
+                             log::info!("Change permission {} -> {}", name, enabled);
+                             if &name == "keyboard" {
+                                 conn.keyboard = enabled;
++                                #[cfg(not(any(target_os = "android", target_os = "ios")))]
++                                if !enabled && conn.authorized {
++                                    conn.tx_input.send(MessageInput::ReleaseKeys).ok();
++                                }
+                                 conn.send_permission(Permission::Keyboard, enabled).await;
+                                 // Until authorized, only record the value; try_sub_monitor_services subscribes from it.
+                                 if let Some(s) = conn.server.upgrade().filter(|_| conn.authorized) {
+@@ -1306,6 +1312,7 @@ impl Connection {
+                     MessageInput::Pointer((msg, id)) => {
+                         handle_pointer(&msg, id);
+                     }
++                    MessageInput::ReleaseKeys => release_pressed_keys(),
+                     MessageInput::BlockOn => {
+                         let (ok, msg) = crate::platform::block_input(true);
+                         if ok {
+diff --git a/src/server/input_service.rs b/src/server/input_service.rs
+index 08fadd1..9b2ca4a 100644
+--- a/src/server/input_service.rs
++++ b/src/server/input_service.rs
+@@ -951,6 +951,13 @@ pub fn fix_key_down_timeout_at_exit() {
+     log::info!("fix_key_down_timeout_at_exit");
+ }
+ 
++pub fn release_pressed_keys() {
++    #[cfg(target_os = "macos")]
++    QUEUE.exec_async(|| fix_key_down_timeout(true));
++    #[cfg(not(target_os = "macos"))]
++    fix_key_down_timeout(true);
++}
++
+ #[inline]
+ #[cfg(target_os = "linux")]
+ pub fn clear_remapped_keycode() {

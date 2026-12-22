@@ -1,0 +1,204 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:04:16 +0900
+Subject: [PATCH 204/259] hjviewer: the phone lets the left button go when a
+ double-tap drag is cancelled
+
+In mouse mode a double-tap drag presses the PC's left button, and the release went out only
+when the finger lifted normally. A drag ended by the system (a call, a system gesture), or by
+a second finger that slides or is held, left the button down: the PC went on dragging or
+selecting with every move until somebody clicked. The cancel now releases, and only if a
+press went out; without keyboard permission or in the camera view no press is sent, as for
+the other buttons.
+
+Backported from rustdesk/rustdesk ef2179ea044f90a36126b4b73949512cb20ff801 (fix(mobile): release left when a double-tap drag is cancelled (#17641)), by persue545.
+Against upstream's diff: remote_input.dart unchanged; upstream's test extends a test file
+our base does not have, so hold_drag_cancel_test.dart is ours (two tests).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common/widgets/remote_input.dart |  21 ++--
+ flutter/test/hold_drag_cancel_test.dart      | 112 +++++++++++++++++++
+ 2 files changed, 123 insertions(+), 10 deletions(-)
+ create mode 100644 flutter/test/hold_drag_cancel_test.dart
+
+diff --git a/flutter/lib/common/widgets/remote_input.dart b/flutter/lib/common/widgets/remote_input.dart
+index 14250a2..ebddfba 100644
+--- a/flutter/lib/common/widgets/remote_input.dart
++++ b/flutter/lib/common/widgets/remote_input.dart
+@@ -102,6 +102,7 @@ class _RawTouchGestureDetectorRegionState
+   // `onDoubleTap()` does not provide the position of the tap event.
+   Offset _lastPosOfDoubleTapDown = Offset.zero;
+   bool _touchModePanStarted = false;
++  bool _holdDragPressed = false;
+   Offset _doubleFinerTapPosition = Offset.zero;
+ 
+   // For mouse mode, we need to block the events when the cursor is in a blocked area.
+@@ -338,8 +339,11 @@ class _RawTouchGestureDetectorRegionState
+     if (isNotTouchBasedDevice()) {
+       return;
+     }
+-    if (!handleTouch) {
++    final mobile = isWeb ? !isWebDesktop : isMobile;
++    if (mobile && !ffiModel.touchMode) {
+       if (isSpecialHoldDragActive) return;
++      if (!inputModel.keyboardPerm || inputModel.isViewCamera) return;
++      _holdDragPressed = true;
+       await inputModel.sendMouse('down', MouseButtons.left);
+     }
+   }
+@@ -354,13 +358,11 @@ class _RawTouchGestureDetectorRegionState
+     }
+   }
+ 
+-  onHoldDragEnd(DragEndDetails d) async {
+-    if (isNotTouchBasedDevice()) {
+-      return;
+-    }
+-    if (!handleTouch) {
+-      await inputModel.sendMouse('up', MouseButtons.left);
+-    }
++  Future<void> onHoldDragEnd([DragEndDetails? details]) async {
++    // The recognizer also cancels rejected gestures that never started a drag.
++    if (!_holdDragPressed) return;
++    _holdDragPressed = false;
++    await inputModel.sendMouse('up', MouseButtons.left);
+   }
+ 
+   onOneFingerPanStart(BuildContext context, DragStartDetails d) async {
+@@ -531,7 +533,6 @@ class _RawTouchGestureDetectorRegionState
+     }
+   }
+ 
+-  get onHoldDragCancel => null;
+   get onThreeFingerVerticalDragUpdate => ffi.ffiModel.isPeerAndroid
+       ? null
+       : (d) {
+@@ -579,7 +580,7 @@ class _RawTouchGestureDetectorRegionState
+               (instance) => instance
+                 ..onHoldDragStart = onHoldDragStart
+                 ..onHoldDragUpdate = onHoldDragUpdate
+-                ..onHoldDragCancel = onHoldDragCancel
++                ..onHoldDragCancel = onHoldDragEnd
+                 ..onHoldDragEnd = onHoldDragEnd),
+       DoubleFinerTapGestureRecognizer:
+           GestureRecognizerFactoryWithHandlers<DoubleFinerTapGestureRecognizer>(
+diff --git a/flutter/test/hold_drag_cancel_test.dart b/flutter/test/hold_drag_cancel_test.dart
+new file mode 100644
+index 0000000..9d8689b
+--- /dev/null
++++ b/flutter/test/hold_drag_cancel_test.dart
+@@ -0,0 +1,112 @@
++import 'package:flutter/gestures.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_hbb/common.dart' show isMobile;
++import 'package:flutter_hbb/common/widgets/remote_input.dart';
++import 'package:flutter_hbb/models/input_model.dart';
++import 'package:flutter_hbb/models/model.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:get/get.dart';
++
++class _FfiModel extends Fake implements FfiModel {
++  @override
++  bool get touchMode => false;
++
++  @override
++  bool get isPeerAndroid => false;
++}
++
++class _Input extends Fake implements InputModel {
++  final buttons = <String>[];
++
++  @override
++  bool get keyboardPerm => true;
++
++  @override
++  bool get isViewCamera => false;
++
++  @override
++  final relativeMouseMode = false.obs;
++
++  @override
++  Future<void> sendMouse(String type, MouseButtons button) async =>
++      buttons.add('${button.name} $type');
++}
++
++class _Cursor extends Fake implements CursorModel {
++  @override
++  bool isInRemoteRect(Offset offset) => false;
++
++  @override
++  bool shouldBlock(double x, double y) => false;
++
++  @override
++  Offset get offset => Offset.zero;
++
++  @override
++  Rect getVisibleRect() => const Rect.fromLTWH(0, 0, 800, 600);
++
++  @override
++  Future<bool> move(double x, double y) async => false;
++
++  @override
++  updatePan(Offset delta, Offset localPosition, bool touchMode) async {}
++
++  @override
++  clearRemoteWindowCoords() {}
++}
++
++class _Ffi extends Fake implements FFI {
++  @override
++  final ffiModel = _FfiModel();
++
++  @override
++  InputModel get inputModel => input;
++
++  final input = _Input();
++
++  @override
++  final cursorModel = _Cursor();
++}
++
++void main() {
++  const p = Offset(300, 300);
++
++  Future<(_Input, TestGesture)> hold(WidgetTester tester) async {
++    final wasMobile = isMobile;
++    addTearDown(() => isMobile = wasMobile);
++    isMobile = true;
++    final ffi = _Ffi();
++    await tester.pumpWidget(RawTouchGestureDetectorRegion(
++        ffi: ffi, child: const ColoredBox(color: Colors.black)));
++    await tester.tapAt(p);
++    await tester.pump(kDoubleTapMinTime);
++    final finger = await tester.startGesture(p, pointer: 5);
++    await tester.pump(kDoubleTapTimeout);
++    expect(ffi.input.buttons, ['left down']);
++    return (ffi.input, finger);
++  }
++
++  testWidgets('a double-tap drag the system cancels releases the left button',
++      (tester) async {
++    final (input, finger) = await hold(tester);
++    await finger.cancel();
++    await tester.pump();
++    expect(input.buttons, ['left down', 'left up']);
++  });
++
++  testWidgets('a second finger that takes the drag over releases it too',
++      (tester) async {
++    final (input, first) = await hold(tester);
++    final second =
++        await tester.startGesture(p + const Offset(150, 0), pointer: 6);
++    for (var i = 0; i < 10; i++) {
++      await second.moveBy(const Offset(4, 0));
++      await tester.pump(const Duration(milliseconds: 8));
++    }
++    await first.up();
++    await tester.pump();
++    expect(input.buttons, ['left down', 'left up']);
++    await second.up();
++    await tester.pump(const Duration(seconds: 1));
++  });
++}

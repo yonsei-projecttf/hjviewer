@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:38:02 +0900
+Subject: [PATCH 195/259] hjviewer: a waiting connection gets no clipboard from
+ the switches on its card
+
+The card of somebody who waits to be accepted has the switches for keyboard, clipboard and
+files. Turning keyboard or clipboard subscribed that connection to the PC's clipboard service
+at once, so the next text copied on the PC reached a controller nobody had accepted (seen
+with a phone that waited with a wrong password). The switches now only record their value
+until the connection is authorized; try_sub_monitor_services subscribes from it then, as it
+already was for sound.
+
+Backported from rustdesk/rustdesk febee50a6e25630e471f2d3f5044044edde4db31 (fix: subscribe clipboard services from permission switches only after authorization (#17065)), by rustdesk.
+Upstream's diff unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/server/connection.rs | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index 1a2aa90..b455c47 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -819,7 +819,8 @@ impl Connection {
+                             if &name == "keyboard" {
+                                 conn.keyboard = enabled;
+                                 conn.send_permission(Permission::Keyboard, enabled).await;
+-                                if let Some(s) = conn.server.upgrade() {
++                                // Until authorized, only record the value; try_sub_monitor_services subscribes from it.
++                                if let Some(s) = conn.server.upgrade().filter(|_| conn.authorized) {
+                                     s.write().unwrap().subscribe(
+                                         super::clipboard_service::NAME,
+                                         conn.inner.clone(), conn.can_sub_clipboard_service());
+@@ -836,7 +837,7 @@ impl Connection {
+                             } else if &name == "clipboard" {
+                                 conn.clipboard = enabled;
+                                 conn.send_permission(Permission::Clipboard, enabled).await;
+-                                if let Some(s) = conn.server.upgrade() {
++                                if let Some(s) = conn.server.upgrade().filter(|_| conn.authorized) {
+                                     s.write().unwrap().subscribe(
+                                         super::clipboard_service::NAME,
+                                         conn.inner.clone(), conn.can_sub_clipboard_service());
+@@ -867,7 +868,7 @@ impl Connection {
+                                     conn.try_empty_file_clipboard();
+                                 }
+                                 #[cfg(feature = "unix-file-copy-paste")]
+-                                if let Some(s) = conn.server.upgrade() {
++                                if let Some(s) = conn.server.upgrade().filter(|_| conn.authorized) {
+                                     s.write().unwrap().subscribe(
+                                         super::clipboard_service::FILE_NAME,
+                                         conn.inner.clone(),

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ysfaculty <haejin.cho@yonsei.ac.kr>
 Date: Wed, 11 Nov 2026 23:20:28 +0900
-Subject: [PATCH 190/194] hjviewer: review fixes for the connection window's
+Subject: [PATCH 190/259] hjviewer: review fixes for the connection window's
  pipe, one name per Windows session
 
 What a user would see: with the two previous commits (the pipe's protection

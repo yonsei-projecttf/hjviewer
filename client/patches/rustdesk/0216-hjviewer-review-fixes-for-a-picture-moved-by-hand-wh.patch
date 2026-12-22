@@ -1,0 +1,181 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:55:45 +0900
+Subject: [PATCH 216/259] hjviewer: review fixes for a picture moved by hand
+ when the phone's key bar grows
+
+On a phone with the soft keyboard up, "..." on the key bar still went wrong for a PC's
+picture that the person had zoomed or moved:
+- Moved sideways with two fingers to read on along a line, it was thrown back by 278 px, to
+  a pointer that was not on the screen (375 x 667 and 360 x 640; on 390 x 844 when it had
+  also gone down a little). Closing "..." did not bring it back.
+- A line just over the keyboard was still pushed under it, by 105 to 135 px on 390 x 844
+  with 193 px of room left.
+- On an iPhone held sideways, where "..." leaves 8 px or less, opening and closing it left
+  the line half under the bar.
+
+hjvFocusPointerAgain (flutter/lib/common/hjv_phone.dart) looked at the pointer's row alone,
+but CanvasModel.resetOffset places the picture in both directions. And it took the room from
+CanvasModel.getSize (flutter/lib/models/model.dart), which leaves the status bar out twice on
+a phone held upright, since the bar's end contains it: a pointer in the last 20 to 59 px over
+the keyboard counted as out of sight already.
+
+What changes for a picture moved by hand (remote_page.dart, _hjvFocusPointerAgain):
+- It is not placed again. When the bar grows it goes up, never sideways, and only as far as
+  the line of the pointer, 44 px high, needs to stay in sight (hjvPointerLift).
+- The room is what is seen between the bar and the keyboard. A pointer that was out of sight
+  before is not fetched.
+- With less than those 44 px left nothing moves, and closing "..." gives the place back.
+- Upright the line ends above the strip that getSize leaves out. In that strip the app
+  refuses a tap on the line, and in mouse mode the next finger sends the pointer to the
+  middle of the screen (tried with the line right over the keyboard: 51 to 156 px away on
+  the PC, at 430 x 932, 412 x 915 and 360 x 640).
+
+Left alone: a picture as the keyboard placed it, which is placed again when the bar grows and
+when it shrinks; model.dart with getSize. No new state.
+
+Tried with the real page over a stand-in for the bridge and the keyboard, with one and two
+fingers, on seven phones upright and seven sideways: a pointer that was in sight stays in
+sight as long as a line of 44 px is left. Not tried on a device.
+
+Test: test/hjviewer_phone_test.dart, the same test with the lift in the numbers of a 390 x 844
+phone and of two held sideways. It now also reads that the page places a picture again only if
+it was not moved by hand, and lifts the other. 22 edits that break the rule or the page fail
+it, three that change nothing pass.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common/hjv_phone.dart         | 30 ++++++++++++-------
+ flutter/lib/mobile/pages/remote_page.dart | 18 ++++++++----
+ flutter/test/hjviewer_phone_test.dart     | 36 +++++++++++++----------
+ 3 files changed, 52 insertions(+), 32 deletions(-)
+
+diff --git a/flutter/lib/common/hjv_phone.dart b/flutter/lib/common/hjv_phone.dart
+index 5a33db3..b4257fa 100644
+--- a/flutter/lib/common/hjv_phone.dart
++++ b/flutter/lib/common/hjv_phone.dart
+@@ -133,17 +133,25 @@ Widget hjvDialogScope(Widget dialog) => BlockSemantics(
+ 
+ // ---- the key bar over the PC's picture (1.9.5) ----
+ 
+-/// Whether the PC's picture is placed on the pointer again after the key bar, below which it
+-/// hangs, has [grown] (below 0: shrunk) while the soft keyboard is up. [room] is the height now
+-/// left between the two, [pointer] the pointer's place in it, from the bar down. A picture
+-/// [moved] by hand since the keyboard came up stays, unless the pointer was in the room until
+-/// now and the bar pushes it out.
+-bool hjvFocusPointerAgain(
+-        {required double grown,
+-        required double room,
+-        required double pointer,
+-        required bool moved}) =>
+-    grown != 0 && (!moved || (pointer > room && pointer <= room + grown));
++/// How far up the PC's picture goes if it was moved by hand and the key bar, below which it hangs,
++/// has [grown] while the soft keyboard is up: only as far as the pointer's line, in sight until
++/// now, needs to stay in sight. [room] is the height now left between the two, [reach] the part of
++/// it, from the bar down, that the app itself takes for in sight, [pointer] the pointer's place.
++/// With less than a line left the picture stays, and is back in its place when the bar shrinks.
++double hjvPointerLift(
++    {required double grown,
++    required double room,
++    required double reach,
++    required double pointer}) {
++  const half = kHjvPhoneTarget / 2;
++  if (grown <= 0 ||
++      room < kHjvPhoneTarget ||
++      pointer > room + grown ||
++      pointer <= min(reach, room - half)) {
++    return 0;
++  }
++  return max(0, pointer - max(half, reach - half));
++}
+ 
+ // ---- the layout by size (U64, U65) ----
+ 
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index f73c138..82726c9 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -1319,17 +1319,23 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
+   // keyboard only when that comes up; "..." makes the bar higher afterwards.
+   void _hjvFocusPointerAgain(Rect? before) {
+     final now = gFFI.cursorModel.keyHelpToolsRectToAdjustCanvas;
+-    if (before == null || now == null) return;
++    if (before == null || now == null || before.bottom == now.bottom) return;
+     final canvas = gFFI.canvasModel;
+-    if (hjvFocusPointerAgain(
+-        grown: now.bottom - before.bottom,
+-        room: canvas.getSize().height,
+-        pointer: canvas.y + gFFI.cursorModel.y * canvas.scale,
+-        moved: canvas.isMobileCanvasChanged)) {
++    if (!canvas.isMobileCanvasChanged) {
+       // as mobileFocusCanvasCursor, but without its 100 ms, in which the picture would jump
+       canvas.updateSize();
+       canvas.resetOffset();
++      return;
+     }
++    // Upright, getSize() leaves the status bar out twice: in a strip of that height over the
++    // keyboard the app refuses taps and takes the pointer for out of sight.
++    final view = MediaQueryData.fromView(View.of(context));
++    final lift = hjvPointerLift(
++        grown: now.bottom - before.bottom,
++        room: view.size.height - view.viewInsets.bottom - now.bottom,
++        reach: canvas.getSize().height,
++        pointer: canvas.y + gFFI.cursorModel.y * canvas.scale);
++    if (lift > 0) canvas.panY(-lift);
+   }
+ 
+   @override
+diff --git a/flutter/test/hjviewer_phone_test.dart b/flutter/test/hjviewer_phone_test.dart
+index 72f13de..4f867e0 100644
+--- a/flutter/test/hjviewer_phone_test.dart
++++ b/flutter/test/hjviewer_phone_test.dart
+@@ -232,27 +232,33 @@ void main() {
+   test(
+       'the key bar growing while the soft keyboard is up leaves the pointer in '
+       'sight (1.9.5)', () {
+-    // an iPhone 390 x 844: "..." makes the bar 144 higher and leaves 146 of 290
+-    bool again(double pointer,
+-            {double grown = 144, double room = 146, bool moved = false}) =>
+-        hjvFocusPointerAgain(
+-            grown: grown, room: room, pointer: pointer, moved: moved);
+-    // as it was placed when the keyboard came up: again when "..." opens and when it closes
+-    expect(again(210), isTrue);
+-    expect(again(73, grown: -144, room: 290), isTrue);
+-    expect(again(210, grown: 0), isFalse);
+-    // moved by hand since: only when "..." would push the pointer out
+-    expect(again(146, moved: true), isFalse);
+-    expect(again(147, moved: true), isTrue);
+-    expect(again(290, moved: true), isTrue);
+-    expect(again(291, moved: true), isFalse);
+-    expect(again(73, grown: -144, room: 290, moved: true), isFalse);
++    // a picture moved by hand on an iPhone 390 x 844: "..." makes the bar 144 higher and leaves
++    // 193 of 337, of which the app takes 146 for in sight
++    double lift(double pointer,
++            {double grown = 144, double room = 193, double reach = 146}) =>
++        hjvPointerLift(
++            grown: grown, room: room, reach: reach, pointer: pointer);
++    expect(lift(146), 0);
++    expect(lift(147), 23);
++    expect(lift(337), 213);
++    expect(lift(338), 0);
++    // sideways: to half a line over the keyboard; with less than a line left nothing moves
++    expect(lift(47, grown: 52, room: 68, reach: 68), 1);
++    expect(lift(53, grown: 98, room: 8, reach: 8), 0);
++    // a bar that shrinks moves nothing
++    expect(lift(140, grown: -48, room: 189, reach: 130), 0);
+     // the bar asks, with where it ended before it told its new end
+     final page = File('lib/mobile/pages/remote_page.dart').readAsStringSync();
+     expect(
+         page,
+         contains(RegExp(r'before = [^;]*keyHelpToolsRectToAdjustCanvas;[^}]*'
+             r'keyHelpToolsVisibilityChanged\([^}]*_hjvFocusPointerAgain\(before\)')));
++    // a picture as the keyboard placed it is placed again, one moved by hand is only lifted
++    expect(
++        page,
++        contains(RegExp(r'if \(!canvas\.isMobileCanvasChanged\) \{[^}]*'
++            r'canvas\.updateSize\(\);\s*canvas\.resetOffset\(\);\s*return;\s*\}'
++            r'[^}]*viewInsets\.bottom - now\.bottom,[^}]*canvas\.panY\(-lift\)')));
+   });
+ 
+   testWidgets('a back press goes to the top dialog alone, its onBack first',

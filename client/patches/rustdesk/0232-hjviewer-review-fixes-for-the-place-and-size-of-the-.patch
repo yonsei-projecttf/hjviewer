@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 23:18:20 +0900
+Subject: [PATCH 232/259] hjviewer: review fixes for the place and size of the
+ session windows
+
+Two cases in which a session window did not stand where it should after the monitors had been
+shown on two screens (flutter/lib/common/hjviewer_dual_ui.dart):
+
+- "Back to one window" brings the window that stays to a screen when its own one was unplugged,
+  but it looked only when it took that window out of full screen itself. When the user had left
+  full screen there before, and then pressed the button in the other window, the session went on
+  without a window on any screen. hjvDualLeave now looks in both cases.
+- A window that opens on another screen gets half of that screen as its normal size, for when the
+  user leaves full screen. Windows resizes a window that comes to a screen with another scaling,
+  by the ratio of the two (WM_DPICHANGED in the window plugin), so between 100 and 150 % it was
+  three quarters or a third of the screen. The frame is now set twice: the second time the window
+  is on that screen already. Upstream restores its main window in the same way.
+
+Run on Linux: the first case with the screen taken away, also with the window minimised, once the
+window manager there was kept from pushing the window back itself. The second case is Windows' own
+and not run there yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common/hjviewer_dual.dart    |  3 +--
+ flutter/lib/common/hjviewer_dual_ui.dart | 26 ++++++++++++++++--------
+ 2 files changed, 18 insertions(+), 11 deletions(-)
+
+diff --git a/flutter/lib/common/hjviewer_dual.dart b/flutter/lib/common/hjviewer_dual.dart
+index 587daee..4982f38 100644
+--- a/flutter/lib/common/hjviewer_dual.dart
++++ b/flutter/lib/common/hjviewer_dual.dart
+@@ -188,8 +188,7 @@ int hjvDualScreenOf(HjvRect frame, List<HjvRect> screens) {
+ }
+ 
+ /// The frame a window gets on its screen before it goes full screen there, and comes back to when
+-/// the user leaves full screen: half the screen, in its middle. Small enough to stay on the screen
+-/// when Windows rescales it for a screen with another scaling.
++/// the user leaves full screen: half the screen, in its middle.
+ HjvRect hjvDualNormalFrame(HjvRect screen) => HjvRect(screen.x + screen.w ~/ 4,
+     screen.y + screen.h ~/ 4, screen.w ~/ 2, screen.h ~/ 2);
+ 
+diff --git a/flutter/lib/common/hjviewer_dual_ui.dart b/flutter/lib/common/hjviewer_dual_ui.dart
+index e866e0b..2fdf63d 100644
+--- a/flutter/lib/common/hjviewer_dual_ui.dart
++++ b/flutter/lib/common/hjviewer_dual_ui.dart
+@@ -132,6 +132,15 @@ void _show(FFI ffi, int monitor) {
+   model.pendingMonitorRestore = null;
+ }
+ 
++// Twice: Windows resizes a window that comes to a screen with another scaling, by the ratio of
++// the two (WM_DPICHANGED in the window plugin). The second time it is on that screen already.
++Future<void> _place(WindowController wc, HjvRect r) async {
++  final frame = Rect.fromLTWH(
++      r.x.toDouble(), r.y.toDouble(), r.w.toDouble(), r.h.toDouble());
++  await wc.setFrame(frame);
++  await wc.setFrame(frame);
++}
++
+ // To every other window of this app; a window of another kind or without this session answers
+ // null. The answers in the order of the windows.
+ Future<List<dynamic>> _tell(Map<String, dynamic> message) async {
+@@ -404,16 +413,17 @@ Future<void> hjvDualLeave(FFI ffi) async {
+     // to the front, and first: a minimised window that leaves full screen would come back from
+     // the taskbar at the screen's size (focus restores it)
+     await wc.focus();
+-    if (leaveFullscreen && stateGlobal.fullscreen.isTrue) {
+-      stateGlobal.setFullscreen(false);
++    if (leaveFullscreen) stateGlobal.setFullscreen(false);
++    if (stateGlobal.fullscreen.isFalse) {
++      // before the frame is read: out of full screen or up from the taskbar takes a moment
+       await Future.delayed(const Duration(milliseconds: 300));
+-      // the window gets back the frame it had before full screen, also when that screen was
+-      // unplugged meanwhile: then it comes to the nearest screen
++      // the window gets back the frame it had before full screen, now or when the user left full
++      // screen in it, also when that screen was unplugged meanwhile: then it comes to the nearest
++      // screen
+       final rescue =
+           hjvDualRescue(_rect(await wc.getFrame()), await _readScreens());
+       if (rescue != null) {
+-        await wc.setFrame(Rect.fromLTWH(rescue.x.toDouble(),
+-            rescue.y.toDouble(), rescue.w.toDouble(), rescue.h.toDouble()));
++        await _place(wc, rescue);
+         await Future.delayed(const Duration(milliseconds: 300));
+       }
+     }
+@@ -779,9 +789,7 @@ Future<bool> hjvDualPlaceWindow(Rect screenRect) async {
+     await wc.setFullscreen(false);
+     stateGlobal.setFullscreen(false, procWnd: false);
+   }
+-  final f = hjvDualNormalFrame(_rect(screenRect));
+-  await wc.setFrame(Rect.fromLTWH(
+-      f.x.toDouble(), f.y.toDouble(), f.w.toDouble(), f.h.toDouble()));
++  await _place(wc, hjvDualNormalFrame(_rect(screenRect)));
+   // as upstream: without the pause the window is restored after it went full screen
+   Future.delayed(
+       const Duration(milliseconds: 300), () => stateGlobal.setFullscreen(true));

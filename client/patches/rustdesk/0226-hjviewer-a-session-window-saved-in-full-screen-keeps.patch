@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 17:59:08 +0900
+Subject: [PATCH 226/259] hjviewer: a session window saved in full screen keeps
+ its size, not its place
+
+When a session window was full screen or maximized the first time its frame was saved for a
+PC, the window's position was written as its width and height: a window at 288,169 left full
+screen as 288x169 and opened like that the next time. The size now comes from the window. A
+size that was saved wrong before stays until the window has been resized once in its normal
+state.
+
+Backported from rustdesk/rustdesk 16509d16a2f7c971c04293d6b27d62432e744387 (fix(flutter): save the peer window size instead of its offset (#17533)), by alonginwind.
+Upstream's diff unchanged, with its test.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common.dart                  |  4 +-
+ flutter/test/peer_window_frame_test.dart | 97 ++++++++++++++++++++++++
+ 2 files changed, 99 insertions(+), 2 deletions(-)
+ create mode 100644 flutter/test/peer_window_frame_test.dart
+
+diff --git a/flutter/lib/common.dart b/flutter/lib/common.dart
+index 342a2d1..de9f83d 100644
+--- a/flutter/lib/common.dart
++++ b/flutter/lib/common.dart
+@@ -1944,8 +1944,8 @@ Future _saveSessionWindowPosition(WindowType windowType, int windowId,
+           id: peerId, k: windowFramePrefix + windowType.name);
+       var lpos = LastWindowPosition.loadFromString(peerPos);
+       return LastWindowPosition(
+-              lpos?.width ?? pos.offsetWidth,
+-              lpos?.height ?? pos.offsetHeight,
++              lpos?.width ?? pos.width,
++              lpos?.height ?? pos.height,
+               lpos?.offsetWidth ?? pos.offsetWidth,
+               lpos?.offsetHeight ?? pos.offsetHeight,
+               isMaximized,
+diff --git a/flutter/test/peer_window_frame_test.dart b/flutter/test/peer_window_frame_test.dart
+new file mode 100644
+index 0000000..bf06d5a
+--- /dev/null
++++ b/flutter/test/peer_window_frame_test.dart
+@@ -0,0 +1,97 @@
++import 'package:flutter/services.dart';
++import 'package:flutter_hbb/common.dart';
++import 'package:flutter_hbb/consts.dart';
++import 'package:flutter_hbb/generated_bridge.dart';
++import 'package:flutter_hbb/models/platform_model.dart';
++import 'package:flutter_hbb/models/state_model.dart';
++import 'package:flutter_hbb/utils/multi_window_manager.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++const _peerId = '123456789';
++const _peerKey = '$_peerId/${kWindowPrefix}RemoteDesktop';
++
++// A fullscreen window that is 1920x1053 and sits at (288, 169). The position is
++// deliberately different from the size, so a frame saved from the offset is
++// distinguishable from one saved from the window size.
++const _globalFrame =
++    '{"width":1920.0,"height":1053.0,"offsetWidth":288.0,"offsetHeight":169.0,"isMaximized":false,"isFullscreen":true}';
++
++class _Binding extends Fake implements RustdeskImpl {
++  _Binding(this.localOptions, this.peerFrames);
++
++  final Map<String, String> localOptions;
++  final Map<String, String> peerFrames;
++
++  @override
++  String getLocalFlutterOption({required String k, dynamic hint}) =>
++      localOptions[k] ?? '';
++
++  @override
++  Future<void> setLocalFlutterOption(
++      {required String k, required String v, dynamic hint}) async {
++    localOptions[k] = v;
++  }
++
++  @override
++  String mainGetPeerFlutterOptionSync(
++          {required String id, required String k, dynamic hint}) =>
++      peerFrames['$id/$k'] ?? '';
++
++  @override
++  void mainSetPeerFlutterOptionSync(
++      {required String id,
++      required String k,
++      required String v,
++      dynamic hint}) {
++    peerFrames['$id/$k'] = v;
++  }
++
++  @override
++  bool isIncomingOnly({dynamic hint}) => false;
++
++  @override
++  bool isOutgoingOnly({dynamic hint}) => false;
++}
++
++void main() {
++  testWidgets(
++      'a peer without a saved frame keeps the window size, not its offset',
++      (tester) async {
++    final peerFrames = <String, String>{};
++    final localOptions = <String, String>{
++      '${kWindowPrefix}RemoteDesktop': _globalFrame,
++    };
++    platformFFI.setBindingForTesting(_Binding(localOptions, peerFrames));
++
++    final messenger = tester.binding.defaultBinaryMessenger;
++    const multiWindowChannel = MethodChannel('mixin.one/flutter_multi_window');
++    const windowEventChannel =
++        MethodChannel('mixin.one/flutter_multi_window_channel');
++    messenger.setMockMethodCallHandler(multiWindowChannel, (call) async {
++      if (call.method == 'isMaximized') return false;
++      return null;
++    });
++    messenger.setMockMethodCallHandler(windowEventChannel, (call) async {
++      if (call.method == kWindowEventGetRemoteList) return _peerId;
++      return null;
++    });
++    addTearDown(() {
++      messenger.setMockMethodCallHandler(multiWindowChannel, null);
++      messenger.setMockMethodCallHandler(windowEventChannel, null);
++      stateGlobal.fullscreen.value = false;
++    });
++
++    stateGlobal.fullscreen.value = true;
++
++    await saveWindowPosition(WindowType.RemoteDesktop, windowId: 1, flush: true);
++
++    final saved = LastWindowPosition.loadFromString(peerFrames[_peerKey] ?? '');
++    expect(saved, isNotNull);
++    expect(saved!.width, 1920);
++    expect(saved.height, 1053);
++    expect(saved.offsetWidth, 288);
++    expect(saved.offsetHeight, 169);
++    expect(saved.isMaximized, isFalse);
++    expect(saved.isFullscreen, isTrue);
++  });
++}

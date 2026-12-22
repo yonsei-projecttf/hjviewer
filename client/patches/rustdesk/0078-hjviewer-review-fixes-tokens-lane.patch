@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: hjviewer <haejin.cho@yonsei.ac.kr>
 Date: Mon, 19 Oct 2026 22:08:20 +0900
-Subject: [PATCH 078/194] hjviewer: review fixes, tokens lane
+Subject: [PATCH 078/259] hjviewer: review fixes, tokens lane
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -109,7 +109,7 @@ index 8673fe0..6583cb3 100644
 -          .copyWith(border: border, enabledBorder: border));
 -}
 diff --git a/flutter/lib/common/hjviewer_account_texts.dart b/flutter/lib/common/hjviewer_account_texts.dart
-index e15b2b6..9a03a10 100644
+index e15b2b69..9a03a10 100644
 --- a/flutter/lib/common/hjviewer_account_texts.dart
 +++ b/flutter/lib/common/hjviewer_account_texts.dart
 @@ -44,6 +44,8 @@ class HjvTexts {

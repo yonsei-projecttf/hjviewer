@@ -1,0 +1,1962 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 20:03:26 +0900
+Subject: [PATCH 228/259] hjviewer: each monitor of the PC on a screen of this
+ computer, by one toolbar button
+
+With two monitors on both sides a session showed one monitor of the PC at a time, or both of
+them made small in one window. Upstream's way to two screens is a check box in the display menu
+("Use all my displays for the remote session", tryUseAllMyDisplaysForTheRemoteSession in
+flutter/lib/models/model.dart). It acts at the next connection only, pairs the monitors with
+the screens by number and not by place, opens and places every window anew at each reconnect,
+and leaves windows of 600x400 when they leave full screen.
+
+On Windows (and Linux) the toolbar of a remote control session, and its folded bar, now have a
+button while the PC and this computer both have two or more monitors: "Use 2 monitors". This
+window goes full screen where it is, and every other monitor of the PC opens in a window of its
+own on another screen. The same button is then "Back to one window". The rules and the texts
+are in flutter/lib/common/hjviewer_dual.dart (no Flutter, with tests), the windows in
+hjviewer_dual_ui.dart beside it.
+
+- Pairs go by place: left stays left, above stays above, and the window keeps the monitor it
+  shows where that is possible. Picking the other window's monitor swaps the two.
+- The choice is kept per PC (option hjv-dual: on or off, the arrangement, the pairs). Where it
+  was on, the next connection opens the same way after its first picture and says how to go
+  back; the commit "review fixes for a PC that opens on two monitors by itself" keeps that to
+  a window that is in front then. A reconnect opens and places nothing.
+- The windows share the one connection and talk by one window message, hjv_dual. Close in the
+  toolbar closes all of them, a window's own X only that one, and a window whose monitor the
+  PC lost closes by itself.
+- While the monitors are apart each picture is fitted to its screen, whatever view style is
+  kept, and no window frame is saved.
+- Upstream's check box is gone from the menu of a remote control session. Where it was on, the
+  PC moves over at its next connection. Its default in the settings has a row only while on.
+
+Found with two test desktops on Linux, and part of this change: the third and fourth window
+were missing in a fresh app, because the main window asks every window for a monitor while the
+newest one cannot answer yet; the first window stayed black when it had to change its monitor
+first, because the new window held up its texture and a still monitor sends one picture; and a
+minimised window that was told to close kept the connection open without a window. Each next
+window now waits for the one before it, and a minimised window comes up before it closes.
+
+Unchanged: the controlled PC, the servers, the protocol and the bridge. Phones, the web page,
+macOS, and file transfer, terminal, camera and port forward sessions run what they ran before.
+A session with one monitor on either side shows nothing new. The shared files get thin hooks
+only. Not run on Windows yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/assets/hjv_dual.svg                   |  10 +
+ flutter/lib/common.dart                       |   9 +
+ flutter/lib/common/hjviewer_dual.dart         | 449 ++++++++++
+ flutter/lib/common/hjviewer_dual_ui.dart      | 774 ++++++++++++++++++
+ .../lib/common/widgets/setting_widgets.dart   |   5 +-
+ flutter/lib/common/widgets/toolbar.dart       |  14 +-
+ .../lib/desktop/pages/remote_tab_page.dart    |   7 +
+ .../lib/desktop/widgets/remote_toolbar.dart   |  20 +
+ flutter/lib/models/model.dart                 |  18 +-
+ flutter/test/hjviewer_dual_test.dart          | 366 +++++++++
+ 10 files changed, 1665 insertions(+), 7 deletions(-)
+ create mode 100644 flutter/assets/hjv_dual.svg
+ create mode 100644 flutter/lib/common/hjviewer_dual.dart
+ create mode 100644 flutter/lib/common/hjviewer_dual_ui.dart
+ create mode 100644 flutter/test/hjviewer_dual_test.dart
+
+diff --git a/flutter/assets/hjv_dual.svg b/flutter/assets/hjv_dual.svg
+new file mode 100644
+index 0000000..007f851
+--- /dev/null
++++ b/flutter/assets/hjv_dual.svg
+@@ -0,0 +1,10 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
++  <g fill="#000000" fill-rule="evenodd">
++    <rect x="2.5" y="8" width="12.5" height="10.5" rx="2"/>
++    <rect x="7.5" y="18.5" width="2.5" height="2"/>
++    <rect x="5" y="20.5" width="7.5" height="2" rx="1"/>
++    <rect x="17" y="8" width="12.5" height="10.5" rx="2"/>
++    <rect x="22" y="18.5" width="2.5" height="2"/>
++    <rect x="19.5" y="20.5" width="7.5" height="2" rx="1"/>
++  </g>
++</svg>
+diff --git a/flutter/lib/common.dart b/flutter/lib/common.dart
+index de9f83d..8a6a1aa 100644
+--- a/flutter/lib/common.dart
++++ b/flutter/lib/common.dart
+@@ -33,6 +33,7 @@ import 'common/hjv_phone.dart';
+ import 'common/hjv_update.dart';
+ import 'common/hjv_style.dart';
+ import 'common/hjv_theme.dart';
++import 'common/hjviewer_dual_ui.dart';
+ import 'common/hjviewer_access.dart'
+     show
+         hjvAccessAskBeforeConnect,
+@@ -737,6 +738,8 @@ closeConnection({String? id}) {
+         }));
+         return;
+       }
++      // HJViewer: [닫기] ends the session, so every other window of it closes too
++      hjvDualClosesAll(controller, id);
+       controller.closeBy(id);
+     }
+   }
+@@ -1821,6 +1824,8 @@ final Debouncer _saveWindowDebounce = Debouncer(delay: Duration(seconds: 1));
+ /// Note that windowId must be provided if it's subwindow
+ Future<void> saveWindowPosition(WindowType type,
+     {int? windowId, bool? flush}) async {
++  // HJViewer: the frames of the two-monitor windows are not the user's (hjviewer_dual_ui.dart)
++  if (hjvDualKeepsFrame(type)) return;
+   if (type != WindowType.Main && windowId == null) {
+     debugPrint(
+         "Error: windowId cannot be null when saving positions for sub window");
+@@ -3388,6 +3393,8 @@ Future<List<Rect>> getScreenRectList() async {
+ openMonitorInTheSameTab(int i, FFI ffi, PeerInfo pi,
+     {bool updateCursorPos = true, bool recordSelection = true}) {
+   if (recordSelection) {
++    // HJViewer: a monitor that another window of the session shows changes places with this one
++    hjvDualOnPick(ffi, i);
+     pi.hjvVideoRequests++;
+     ffi.ffiModel.lastUserDisplay = i;
+     ffi.ffiModel.cancelPendingRestoreTimer();
+@@ -3458,6 +3465,8 @@ tryMoveToScreenAndSetFullscreen(Rect? screenRect) async {
+   if (screenRect == null) {
+     return;
+   }
++  // HJViewer: half the screen as the normal frame, not 600x400 (hjviewer_dual_ui.dart)
++  if (await hjvDualPlaceWindow(screenRect)) return;
+   final wc = WindowController.fromWindowId(stateGlobal.windowId);
+   final curFrame = await wc.getFrame();
+   final frame =
+diff --git a/flutter/lib/common/hjviewer_dual.dart b/flutter/lib/common/hjviewer_dual.dart
+new file mode 100644
+index 0000000..587daee
+--- /dev/null
++++ b/flutter/lib/common/hjviewer_dual.dart
+@@ -0,0 +1,449 @@
++// Two monitors on both sides (docs/architecture.md 5-13): each monitor of the PC in a window of
++// its own on the matching screen of this computer. Here are the rules and the texts in Korean and
++// English: which monitor goes to which screen, when the button shows and what it offers, what is
++// kept per PC. Plain Dart without the bridge and without Flutter, so that ci.sh tests it with the
++// web stand-in; hjviewer_dual_ui.dart wires it into the session windows.
++
++/// PeerConfig option of a PC: '' = never chosen; 'Y' or 'N' = the last choice, then optionally
++/// '|<monitors>/<screens>|<screen>:<monitor>,...' = the arrangement of both sides the choice was
++/// made with and the pairs it gave (HjvDualMemory).
++const kHjvDualOption = 'hjv-dual';
++
++/// What one session window tells the other windows of this app (remote_tab_page.dart).
++const kHjvDualEvent = 'hjv_dual';
++
++/// A monitor of the PC or a screen of this computer: position and size in pixels.
++class HjvRect {
++  final int x, y, w, h;
++  const HjvRect(this.x, this.y, this.w, this.h);
++
++  @override
++  bool operator ==(Object other) =>
++      other is HjvRect &&
++      other.x == x &&
++      other.y == y &&
++      other.w == w &&
++      other.h == h;
++  @override
++  int get hashCode => Object.hash(x, y, w, h);
++  @override
++  String toString() => '$x,$y,$w,$h';
++}
++
++/// One window: the PC's [monitor] on this computer's [screen], both counted from 0.
++typedef HjvDualPair = ({int screen, int monitor});
++
++// more monitors or screens than this are left out of the search (720 orders at most)
++const _most = 6;
++
++// b seen from a: the way between the centres, in units of the two rectangles' mean size
++(double, double) _gap(HjvRect a, HjvRect b) => (
++      (b.x + b.w / 2 - a.x - a.w / 2) / ((a.w + b.w) / 2),
++      (b.y + b.h / 2 - a.y - a.h / 2) / ((a.h + b.h) / 2)
++    );
++
++// 0 left, 1 right, 2 above, 3 below: where b is, seen from a
++int _side(HjvRect a, HjvRect b) {
++  final (dx, dy) = _gap(a, b);
++  return dx.abs() >= dy.abs() ? (dx < 0 ? 0 : 1) : (dy < 0 ? 2 : 3);
++}
++
++double _far(HjvRect a, HjvRect b) {
++  final (dx, dy) = _gap(a, b);
++  return dx.abs() + dy.abs();
++}
++
++// every choice of k numbers below n, ascending, that contains must
++List<List<int>> _subsets(int n, int k, int must) {
++  final out = <List<int>>[];
++  void go(int from, List<int> cur) {
++    if (cur.length == k) {
++      if (cur.contains(must)) out.add(List.of(cur));
++      return;
++    }
++    for (var i = from; i < n; i++) {
++      cur.add(i);
++      go(i + 1, cur);
++      cur.removeLast();
++    }
++  }
++
++  go(0, []);
++  return out;
++}
++
++// every order of k different numbers below n
++List<List<int>> _orders(int n, int k) {
++  final out = <List<int>>[];
++  void go(List<int> cur) {
++    if (cur.length == k) {
++      out.add(List.of(cur));
++      return;
++    }
++    for (var i = 0; i < n; i++) {
++      if (cur.contains(i)) continue;
++      cur.add(i);
++      go(cur);
++      cur.removeLast();
++    }
++  }
++
++  go([]);
++  return out;
++}
++
++bool _less(List<double> a, List<double> b) {
++  for (var i = 0; i < a.length; i++) {
++    if (a[i] < b[i] - 1e-9) return true;
++    if (a[i] > b[i] + 1e-9) return false;
++  }
++  return false;
++}
++
++/// Which monitor of the PC goes to which screen of this computer, in the order of the screens;
++/// null when one side has fewer than two. The window that asks is on [myScreen] and shows the
++/// monitor [current] (-1 = all of them). As many windows as the smaller side has.
++///
++/// A kept arrangement for exactly these monitors and screens wins ([memory]: the user's own
++/// swap). Else, in this order: (1) left stays left and above stays above for as many pairs as
++/// can be, (2) the monitor shown now stays among the windows, and in this window if (1) allows,
++/// (3) the screens next to this window and the monitors next to its monitor are taken first,
++/// (4) the lower numbers.
++List<HjvDualPair>? hjvDualPlan({
++  required List<HjvRect> monitors,
++  required List<HjvRect> screens,
++  required int myScreen,
++  required int current,
++  HjvDualMemory? memory,
++}) {
++  if (monitors.length < 2 || screens.length < 2) return null;
++  if (myScreen < 0 || myScreen >= screens.length) return null;
++  final kept = memory?._pairsFor(monitors, screens, myScreen);
++  if (kept != null) return kept;
++  final m = monitors.length > _most ? monitors.sublist(0, _most) : monitors;
++  final s = screens.length > _most ? screens.sublist(0, _most) : screens;
++  if (myScreen >= s.length) return null;
++  final n = m.length < s.length ? m.length : s.length;
++  final cur = current >= 0 && current < m.length ? current : -1;
++  List<double>? bestKey;
++  List<HjvDualPair>? best;
++  for (final ss in _subsets(s.length, n, myScreen)) {
++    for (final mm in _orders(m.length, n)) {
++      var broken = 0;
++      for (var i = 0; i < n; i++) {
++        for (var j = i + 1; j < n; j++) {
++          if (_side(m[mm[i]], m[mm[j]]) != _side(s[ss[i]], s[ss[j]])) broken++;
++        }
++      }
++      final mine = mm[ss.indexOf(myScreen)];
++      final moved = cur < 0 || mine == cur ? 0 : (mm.contains(cur) ? 1 : 2);
++      var far = 0.0;
++      for (var i = 0; i < n; i++) {
++        far += _far(s[myScreen], s[ss[i]]) + _far(m[mine], m[mm[i]]);
++      }
++      final key = <double>[
++        broken.toDouble(),
++        moved.toDouble(),
++        far,
++        for (final i in ss) i.toDouble(),
++        for (final i in mm) i.toDouble(),
++      ];
++      if (bestKey == null || _less(key, bestKey)) {
++        bestKey = key;
++        best = [for (var i = 0; i < n; i++) (screen: ss[i], monitor: mm[i])];
++      }
++    }
++  }
++  return best;
++}
++
++int _min(int a, int b) => a < b ? a : b;
++int _max(int a, int b) => a > b ? a : b;
++
++/// The screen a window with this frame belongs to: the one that holds most of it (the one a full
++/// screen window covers on Windows), else the nearest; -1 without screens.
++int hjvDualScreenOf(HjvRect frame, List<HjvRect> screens) {
++  var best = -1;
++  var most = 0;
++  for (var i = 0; i < screens.length; i++) {
++    final r = screens[i];
++    final w = _min(frame.x + frame.w, r.x + r.w) - _max(frame.x, r.x);
++    final h = _min(frame.y + frame.h, r.y + r.h) - _max(frame.y, r.y);
++    if (w > 0 && h > 0 && w * h > most) {
++      most = w * h;
++      best = i;
++    }
++  }
++  if (best >= 0) return best;
++  final f = HjvRect(frame.x, frame.y, _max(frame.w, 1), _max(frame.h, 1));
++  var near = double.infinity;
++  for (var i = 0; i < screens.length; i++) {
++    final d = _far(f, screens[i]);
++    if (d < near) {
++      near = d;
++      best = i;
++    }
++  }
++  return best;
++}
++
++/// The frame a window gets on its screen before it goes full screen there, and comes back to when
++/// the user leaves full screen: half the screen, in its middle. Small enough to stay on the screen
++/// when Windows rescales it for a screen with another scaling.
++HjvRect hjvDualNormalFrame(HjvRect screen) => HjvRect(screen.x + screen.w ~/ 4,
++    screen.y + screen.h ~/ 4, screen.w ~/ 2, screen.h ~/ 2);
++
++/// A window that leaves full screen gets back the frame it had before, also when the screen of
++/// that frame was unplugged meanwhile. The frame to give it then: the normal frame on the nearest
++/// screen. Null when a part of [frame] is on a screen (10 pixels each way, the app's own rule for
++/// a restored window, common.dart) or there are no screens.
++HjvRect? hjvDualRescue(HjvRect frame, List<HjvRect> screens) {
++  if (screens.isEmpty) return null;
++  for (final r in screens) {
++    final w = _min(frame.x + frame.w, r.x + r.w) - _max(frame.x, r.x);
++    final h = _min(frame.y + frame.h, r.y + r.h) - _max(frame.y, r.y);
++    if (w >= 10 && h >= 10) return null;
++  }
++  return hjvDualNormalFrame(screens[hjvDualScreenOf(frame, screens)]);
++}
++
++/// What is kept per PC (kHjvDualOption).
++class HjvDualMemory {
++  /// the last choice: true = two monitors, false = one window, null = never chosen
++  final bool? on;
++  final List<HjvRect> monitors;
++  final List<HjvRect> screens;
++
++  /// screen -> monitor
++  final Map<int, int> map;
++
++  const HjvDualMemory(
++      {this.on,
++      this.monitors = const [],
++      this.screens = const [],
++      this.map = const {}});
++
++  factory HjvDualMemory.parse(String stored) {
++    final parts = stored.split('|');
++    final on = parts[0] == 'Y'
++        ? true
++        : parts[0] == 'N'
++            ? false
++            : null;
++    final plain = HjvDualMemory(on: on);
++    if (on == null || parts.length != 3) return plain;
++    final sides = parts[1].split('/');
++    if (sides.length != 2) return plain;
++    final monitors = _rects(sides[0]), screens = _rects(sides[1]);
++    if (monitors == null || screens == null) return plain;
++    final map = <int, int>{};
++    for (final pair in parts[2].split(',')) {
++      final kv = pair.split(':');
++      final k = kv.length == 2 ? int.tryParse(kv[0]) : null;
++      final v = kv.length == 2 ? int.tryParse(kv[1]) : null;
++      if (k == null || v == null) return plain;
++      map[k] = v;
++    }
++    return HjvDualMemory(
++        on: on, monitors: monitors, screens: screens, map: map);
++  }
++
++  static List<HjvRect>? _rects(String s) {
++    final out = <HjvRect>[];
++    for (final one in s.split(';')) {
++      final n = one.split(',').map(int.tryParse).toList();
++      if (n.length != 4 || n.contains(null) || n[2]! <= 0 || n[3]! <= 0) {
++        return null;
++      }
++      out.add(HjvRect(n[0]!, n[1]!, n[2]!, n[3]!));
++    }
++    return out;
++  }
++
++  String encode() {
++    if (on == null) return '';
++    final flag = on! ? 'Y' : 'N';
++    if (map.isEmpty || monitors.isEmpty || screens.isEmpty) return flag;
++    final keys = map.keys.toList()..sort();
++    return '$flag|${monitors.join(';')}/${screens.join(';')}|'
++        '${keys.map((k) => '$k:${map[k]}').join(',')}';
++  }
++
++  HjvDualMemory withOn(bool on) =>
++      HjvDualMemory(on: on, monitors: monitors, screens: screens, map: map);
++
++  /// After the user switched the window that showed [from] to [to]: the two change places, or
++  /// [to] takes the place when no window showed it.
++  HjvDualMemory picked({required int from, required int to}) {
++    if (!map.containsValue(from) || from == to || to < 0) return this;
++    return HjvDualMemory(on: on, monitors: monitors, screens: screens, map: {
++      for (final e in map.entries)
++        e.key: e.value == from
++            ? to
++            : e.value == to
++                ? from
++                : e.value
++    });
++  }
++
++  // the kept pairs, if they were made for exactly these monitors and screens and hold this window
++  List<HjvDualPair>? _pairsFor(
++      List<HjvRect> monitors, List<HjvRect> screens, int myScreen) {
++    if (map.length < 2 || !map.containsKey(myScreen)) return null;
++    if (!_same(monitors, this.monitors) || !_same(screens, this.screens)) {
++      return null;
++    }
++    if (map.values.toSet().length != map.length) return null;
++    for (final e in map.entries) {
++      if (e.key < 0 || e.key >= screens.length) return null;
++      if (e.value < 0 || e.value >= monitors.length) return null;
++    }
++    final keys = map.keys.toList()..sort();
++    return [for (final k in keys) (screen: k, monitor: map[k]!)];
++  }
++
++  static bool _same(List<HjvRect> a, List<HjvRect> b) {
++    if (a.length != b.length) return false;
++    for (var i = 0; i < a.length; i++) {
++      if (a[i] != b[i]) return false;
++    }
++    return true;
++  }
++}
++
++enum HjvDualButton { none, offer, back }
++
++/// What the session toolbar shows. With more than one window of the session: the way back, always
++/// (also for windows opened by hand), so that it can never get lost. With one window: the offer,
++/// when the PC has two or more monitors, this computer two or more screens, the PC can show
++/// monitors in separate windows ([multiDisplay]), this app draws with textures ([texture]: without
++/// them a change of monitor in one window stops the picture of the other), privacy mode does not
++/// forbid a change of monitor ([switchAllowed], the monitor button's own rule) and this window
++/// holds only this session.
++HjvDualButton hjvDualButton({
++  required bool desktop,
++  required bool multiDisplay,
++  required bool texture,
++  required int windows,
++  required int monitors,
++  required int screens,
++  required bool switchAllowed,
++  required int tabs,
++}) {
++  if (!desktop) return HjvDualButton.none;
++  if (windows > 1) return HjvDualButton.back;
++  return multiDisplay &&
++          texture &&
++          monitors >= 2 &&
++          screens >= 2 &&
++          switchAllowed &&
++          tabs == 1
++      ? HjvDualButton.offer
++      : HjvDualButton.none;
++}
++
++/// How many windows the offer opens.
++int hjvDualCount(int monitors, int screens) =>
++    monitors < screens ? monitors : screens;
++
++/// Whether a connection opens with two monitors by itself: only where the user chose it for this
++/// PC last time, only in the window that opened the connection, only when the button would offer
++/// it now, never with a hidden toolbar (in full screen the toolbar is the only way back), and not
++/// when "hide the screen on connect" is about to take the PC's monitors away ([hidesMonitors]: a
++/// hiding method that forbids a change of monitor; the second window would open and close again).
++bool hjvDualStartsByItself({
++  required HjvDualMemory memory,
++  required HjvDualButton button,
++  required bool joined,
++  required bool toolbarHidden,
++  required bool hidesMonitors,
++}) =>
++    memory.on == true &&
++    button == HjvDualButton.offer &&
++    !joined &&
++    !toolbarHidden &&
++    !hidesMonitors;
++
++/// Whether a start says where the way back is (D-10): each time it starts by itself, and the
++/// first time the button is pressed for a PC ([before]: what was kept until now). Who went back
++/// once ('N') or reopens the windows ('Y') knows the way.
++bool hjvDualSaysWayBack(
++        {required bool byItself, required HjvDualMemory before}) =>
++    byItself || before.on == null;
++
++/// A PC for which upstream's option was on (by itself or by the default setting) and ours was
++/// never chosen takes ours over: the value to store, or null to store nothing.
++String? hjvDualAdopts({required String stored, required bool upstreamOn}) =>
++    upstreamOn && HjvDualMemory.parse(stored).on == null ? 'Y' : null;
++
++/// The user picks the monitor [picked] in a window that shows [current] while the session has
++/// several windows: the window that shows [picked] (if any) takes [current]. Null = nothing to
++/// tell (one window, the same monitor, or "all monitors" on either side).
++({int from, int to})? hjvDualSwap(
++        {required int windows, required int current, required int picked}) =>
++    windows > 1 && picked >= 0 && current >= 0 && picked != current
++        ? (from: picked, to: current)
++        : null;
++
++/// The PC lost monitors and this window's is gone. It closes when another window of the session
++/// still shows a monitor that is there ([others]: what they show, -1 = all); else it stays and
++/// upstream moves it to the PC's main monitor.
++bool hjvDualClosesWhenGone(
++        {required int monitors, required List<int> others}) =>
++    others.any((d) => d == -1 || (d >= 0 && d < monitors));
++
++class HjvDualTexts {
++  final bool korean;
++  const HjvDualTexts(this.korean);
++
++  String _t(String ko, String en) => korean ? ko : en;
++
++  // D-1, the toolbar button and the same on the folded bar while the session has one window;
++  // n = the windows it opens (the smaller side). Tooltip and accessibility name.
++  String offer(int n) {
++    final c = n < 2 ? 2 : n;
++    return _t('모니터 $c개로 보기', 'Use $c monitors');
++  }
++
++  // D-2, the same button while the session has several windows
++  String get back => _t('한 창으로 돌아가기', 'Back to one window');
++
++  // D-3, a monitor by its number as the monitor menu counts it (from 1); -1 = all
++  String monitor(int display) => display < 0
++      ? _t('모든 모니터', 'All monitors')
++      : _t('모니터 ${display + 1}', 'Monitor ${display + 1}');
++  // D-4, the window title while the session has several windows: the monitor first, so that the
++  // taskbar and Alt+Tab tell the windows apart even when they cut the title
++  String title(int display, String name) => '${monitor(display)} - $name';
++
++  // D-5, in the windows that stay after one was closed by its own frame
++  String closed(int display) => _t('${monitor(display)} 창이 닫혔습니다. 연결은 계속됩니다.',
++      'The "${monitor(display)}" window was closed. The connection goes on.');
++  // D-6, in the windows that stay after the PC lost a monitor
++  String gone(int display) => _t(
++      '원격 PC에서 모니터가 빠져 ${monitor(display)} 창을 닫았습니다.',
++      'The remote PC has fewer monitors now, so the "${monitor(display)}" window was closed.');
++  // D-7, a click on another view style while each window fits its monitor to its screen
++  String get fitted => _t('모니터를 나눠 보는 동안에는 화면에 맞춰 보여 줍니다.',
++      'While the monitors are in separate windows, each picture is fitted to its screen.');
++  // D-8, the button was pressed but the second screen is no longer there
++  String get noScreen => _t('모니터를 나눠 볼 화면을 찾지 못했습니다.',
++      'No second screen was found for the monitors.');
++  // D-9, a privacy mode that works on monitor 1 only (upstream's untranslated 'Please switch to
++  // Display 1 first')
++  String privacyFirst({required bool several}) => several
++      ? _t('먼저 한 창으로 돌아간 뒤 모니터 1에서 켜세요.',
++          'Go back to one window first, then turn it on while monitor 1 is shown.')
++      : _t('먼저 모니터 1로 바꾸세요.', 'Switch to monitor 1 first.');
++
++  // D-10, after the windows opened (hjvDualSaysWayBack): where the way back is; n = the windows.
++  // Two lines: a toast breaks Hangul between any two syllables, also inside the button's name.
++  String started(int n, {required bool again}) {
++    final c = n < 2 ? 2 : n;
++    return again
++        ? _t("지난번처럼 모니터 $c개로 열었습니다.\n한 창으로 보려면 도구 모음의 '한 창으로 돌아가기' 단추를 누르세요.",
++            "Opened on $c monitors as last time.\nTo see one window again, press 'Back to one window' on the toolbar.")
++        : _t("모니터 $c개로 열었습니다.\n한 창으로 보려면 도구 모음의 '한 창으로 돌아가기' 단추를 누르세요.",
++            "Opened on $c monitors.\nTo see one window again, press 'Back to one window' on the toolbar.");
++  }
++}
+diff --git a/flutter/lib/common/hjviewer_dual_ui.dart b/flutter/lib/common/hjviewer_dual_ui.dart
+new file mode 100644
+index 0000000..ee8d371
+--- /dev/null
++++ b/flutter/lib/common/hjviewer_dual_ui.dart
+@@ -0,0 +1,774 @@
++// Two monitors on both sides in the session windows (docs/architecture.md 5-13): the toolbar
++// button and its twin on the folded bar, opening and placing the windows, the way back, what the
++// windows of one session tell each other, and what model.dart, common.dart, remote_tab_page.dart,
++// remote_toolbar.dart, toolbar.dart and setting_widgets.dart call. The rules and the texts are
++// in hjviewer_dual.dart.
++
++import 'dart:async';
++import 'dart:convert';
++
++import 'package:desktop_multi_window/desktop_multi_window.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_hbb/common.dart';
++import 'package:flutter_hbb/common/hjv_style.dart';
++import 'package:flutter_hbb/common/hjviewer_dual.dart';
++import 'package:flutter_hbb/common/hjviewer_end_lock.dart';
++import 'package:flutter_hbb/common/shared_state.dart';
++import 'package:flutter_hbb/common/widgets/toolbar.dart';
++import 'package:flutter_hbb/consts.dart';
++import 'package:flutter_hbb/desktop/pages/remote_page.dart';
++import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
++import 'package:flutter_hbb/models/model.dart';
++import 'package:flutter_hbb/models/platform_model.dart';
++import 'package:flutter_hbb/models/state_model.dart';
++import 'package:flutter_hbb/utils/multi_window_manager.dart';
++import 'package:flutter_svg/flutter_svg.dart';
++import 'package:get/get.dart';
++
++HjvDualTexts get hjvDualTexts => HjvDualTexts(translate('Cancel') == '취소');
++
++// What this window knows about one session in it. Each window is an engine of its own, so the
++// windows of one session share nothing but the connection and the PC's kept option.
++class _Window {
++  // part of the arrangement: its picture is fitted and its frame is not saved
++  bool on = false;
++  // it opened the other windows: the one that stays at the way back, as it was before
++  bool opener = false;
++  bool wasFullscreen = false;
++  int? formerDisplay;
++  // opened for one monitor of a running connection
++  bool joined = false;
++  // its first login was looked at: nothing opens by itself after a reconnect
++  bool seen = false;
++  // closing together with the others: the others say nothing
++  bool closing = false;
++  // closing because the PC lost its monitor
++  bool gone = false;
++  bool busy = false;
++}
++
++final _windows = Expando<_Window>();
++_Window _of(FFI ffi) => _windows[ffi] ??= _Window();
++
++// a window came or went, or the screens changed: the buttons draw again
++final _changes = 0.obs;
++
++// The frames of the arrangement are not the user's: while this is set the window saves none, so
++// the next connection opens where the one window was before. Set while the window is part of the
++// arrangement, and for good in a window that joined (its frame was made for it).
++var _keepFrame = false;
++
++List<HjvRect> _screens = const [];
++var _screensAt = DateTime.fromMillisecondsSinceEpoch(0);
++var _screensBusy = false;
++
++bool _mine(FFI ffi) =>
++    (isWindows || isLinux) &&
++    desktopType == DesktopType.remote &&
++    ffi.connType == ConnType.defaultConn;
++
++int _count(FFI ffi, [String? id]) =>
++    bind.peerGetSessionsCount(id: id ?? ffi.id, connType: ffi.connType.index);
++
++HjvRect _rect(Rect r) =>
++    HjvRect(r.left.round(), r.top.round(), r.width.round(), r.height.round());
++
++List<HjvRect> _monitors(PeerInfo pi) => [
++      for (final d in pi.displays)
++        HjvRect(d.x.round(), d.y.round(), d.width, d.height)
++    ];
++
++Future<List<HjvRect>> _readScreens() async {
++  final list = (await getScreenRectList()).map(_rect).toList();
++  final changed = list.length != _screens.length;
++  _screens = list;
++  _screensAt = DateTime.now();
++  if (changed) _changes.value++;
++  return list;
++}
++
++// for a build method: the last list, read again behind the scenes when it is older than 2 s
++int _screenCount() {
++  if (!_screensBusy &&
++      DateTime.now().difference(_screensAt) > const Duration(seconds: 2)) {
++    _screensBusy = true;
++    _readScreens().whenComplete(() => _screensBusy = false);
++  }
++  return _screens.length;
++}
++
++HjvDualButton _button(FFI ffi, String id, {int? screens}) {
++  if (!_mine(ffi)) return HjvDualButton.none;
++  try {
++    final pi = ffi.ffiModel.pi;
++    final privacy = PrivacyModeState.find(id);
++    final monitors = pi.displaysCount.value;
++    return hjvDualButton(
++        desktop: true,
++        multiDisplay: pi.isSupportMultiDisplay,
++        texture: bind.mainGetUseTextureRender(),
++        windows: _count(ffi, id),
++        monitors: monitors,
++        // not asked for a PC with one monitor: on Windows the list goes through the graphics cards
++        screens: screens ?? (monitors > 1 ? _screenCount() : 0),
++        // as the monitor button next to it
++        switchAllowed: privacy.isEmpty ||
++            allowDisplaySwitchInPrivacyMode(pi, privacy.value),
++        tabs: Get.find<DesktopTabController>().length);
++  } catch (e) {
++    // the session's states are not there yet, or no more
++    return HjvDualButton.none;
++  }
++}
++
++// Another monitor in this window, not as a pick of the user (no swap, see hjvDualOnPick); what a
++// pick does for the reconnect is done here.
++void _show(FFI ffi, int monitor) {
++  final model = ffi.ffiModel;
++  openMonitorInTheSameTab(monitor, ffi, model.pi,
++      recordSelection: false, updateCursorPos: false);
++  model.lastUserDisplay = monitor;
++  model.cancelPendingRestoreTimer();
++  model.pendingMonitorRestore = null;
++}
++
++// To every other window of this app; a window of another kind or without this session answers
++// null. The answers in the order of the windows.
++Future<List<dynamic>> _tell(Map<String, dynamic> message) async {
++  final answers = <dynamic>[];
++  try {
++    for (final w in await DesktopMultiWindow.getAllSubWindowIds()) {
++      if (w == stateGlobal.windowId) continue;
++      try {
++        answers.add(await DesktopMultiWindow.invokeMethod(
++                w, kHjvDualEvent, jsonEncode(message))
++            .timeout(const Duration(seconds: 2)));
++      } catch (e) {
++        debugPrint('hjv dual: window $w: $e');
++      }
++    }
++  } on AssertionError {
++    // as reloadAllWindows
++  }
++  return answers;
++}
++
++// Closes this window's tab for another window. A minimised one comes up first: it draws no frame,
++// and a page ends its session in one, so the connection went on without a window (upstream does
++// the same for a close from the taskbar, tabbar_widget.dart onWindowClose).
++Future<void> _closeTab(DesktopTabController tabs, String id) async {
++  try {
++    final wc = WindowController.fromWindowId(stateGlobal.windowId);
++    if (await wc.isMinimized()) {
++      await wc.focus();
++      for (var i = 0; i < 20 && await wc.isMinimized(); i++) {
++        await Future.delayed(const Duration(milliseconds: 50));
++      }
++    }
++  } catch (e) {
++    debugPrint('hjv dual: $e');
++  }
++  tabs.closeBy(id);
++}
++
++/// The toolbar button (D-1, D-2) as remote_toolbar.dart draws it; null = no button.
++class HjvDualButtonView {
++  final String tooltip;
++  final bool active;
++  final VoidCallback onPressed;
++  const HjvDualButtonView(this.tooltip, this.active, this.onPressed);
++}
++
++/// For an Obx: it draws again when a window of the session comes or goes.
++HjvDualButtonView? hjvDualButtonOf(FFI ffi, String id) {
++  _changes.value;
++  final t = hjvDualTexts;
++  switch (_button(ffi, id)) {
++    case HjvDualButton.none:
++      return null;
++    case HjvDualButton.back:
++      return HjvDualButtonView(t.back, true, () => hjvDualBack(ffi));
++    case HjvDualButton.offer:
++      return HjvDualButtonView(
++          t.offer(hjvDualCount(
++              ffi.ffiModel.pi.displaysCount.value, _screens.length)),
++          false,
++          () => hjvDualEnter(ffi));
++  }
++}
++
++/// The same button on the folded bar, in the look of the monitor button next to it.
++Widget hjvDualHandle(FFI ffi, String id, double iconSize) {
++  final b = hjvDualButtonOf(ffi, id);
++  if (b == null) return const Offstage();
++  return Builder(builder: (context) {
++    final p = HjvPalette.of(context);
++    return Tooltip(
++      message: b.tooltip,
++      child: TextButton(
++        onPressed: b.onPressed,
++        style: ButtonStyle(
++          minimumSize: const WidgetStatePropertyAll(Size(0, 0)),
++          padding: const WidgetStatePropertyAll(EdgeInsets.zero),
++          backgroundColor: WidgetStateProperty.resolveWith((states) =>
++              states.contains(WidgetState.hovered) ? p.hover : null),
++        ),
++        child: SvgPicture.asset(
++          'assets/hjv_dual.svg',
++          colorFilter: ColorFilter.mode(
++              b.active ? p.primary : p.textSecondary, BlendMode.srcIn),
++          width: iconSize,
++          height: iconSize,
++        ),
++      ),
++    );
++  });
++}
++
++Future<void> _open(FFI ffi, int monitor, HjvRect screen) =>
++    // as openMonitorInNewTabOrWindow, but awaited: the main window opens one window after the
++    // other (two requests at once took the same hidden window, and the third monitor was missing)
++    DesktopMultiWindow.invokeMethod(
++        kMainWindowId,
++        kWindowEventOpenMonitorSession,
++        jsonEncode({
++          'window_id': stateGlobal.windowId,
++          'peer_id': ffi.id,
++          'display': monitor,
++          'display_count': ffi.ffiModel.pi.displays.length,
++          'window_type': WindowType.RemoteDesktop.index,
++          'screen_rect': {
++            'l': screen.x.toDouble(),
++            't': screen.y.toDouble(),
++            'r': (screen.x + screen.w).toDouble(),
++            'b': (screen.y + screen.h).toDouble(),
++          },
++        })).timeout(const Duration(seconds: 15));
++
++/// The button's offer, and a connection that opens this way by itself: this window goes full
++/// screen where it is and shows the monitor that belongs there, then every other monitor of the
++/// plan opens in a window of its own on its screen.
++Future<void> hjvDualEnter(FFI ffi, {bool byItself = false}) async {
++  final s = _of(ffi);
++  if (s.busy || ffi.closed) return;
++  s.busy = true;
++  try {
++    final pi = ffi.ffiModel.pi;
++    final screens = await _readScreens();
++    if (ffi.closed) return;
++    final offered = _button(ffi, ffi.id, screens: screens.length);
++    if (offered != HjvDualButton.offer) {
++      // pressed while the second screen went away (the drawn button can be 2 s old)
++      if (!byItself && offered == HjvDualButton.none) {
++        showToast(hjvDualTexts.noScreen);
++      }
++      return;
++    }
++    final wc = WindowController.fromWindowId(stateGlobal.windowId);
++    // a window that was minimised while it waited for its picture is left alone (a minimised
++    // window has no frame to go by); the button opens the monitors later
++    if (byItself && await wc.isMinimized()) return;
++    final my = hjvDualScreenOf(_rect(await wc.getFrame()), screens);
++    final monitors = _monitors(pi);
++    final kept = HjvDualMemory.parse(
++        bind.mainGetPeerOptionSync(id: ffi.id, key: kHjvDualOption));
++    final plan = hjvDualPlan(
++        monitors: monitors,
++        screens: screens,
++        myScreen: my,
++        current: pi.currentDisplay,
++        memory: kept);
++    if (plan == null) {
++      if (!byItself) showToast(hjvDualTexts.noScreen);
++      return;
++    }
++    final mine = plan.firstWhere((p) => p.screen == my).monitor;
++    if (!s.opener) {
++      // a second start in this window keeps what was before the first one; a window that joined
++      // and starts on its own keeps the full screen it has
++      s.wasFullscreen = stateGlobal.fullscreen.isTrue;
++      s.formerDisplay = pi.currentDisplay;
++    }
++    s.on = true;
++    s.opener = true;
++    _keepFrame = true;
++    // kept before the windows open: a window that joins reads it (hjvDualOnStart)
++    await bind.sessionPeerOption(
++        sessionId: ffi.sessionId,
++        name: kHjvDualOption,
++        value: HjvDualMemory(
++            on: true,
++            monitors: monitors,
++            screens: screens,
++            map: {for (final p in plan) p.screen: p.monitor}).encode());
++    // closed while the calls above went on
++    if (ffi.closed) return;
++    if (stateGlobal.fullscreen.isFalse) {
++      stateGlobal.setFullscreen(true);
++      await Future.delayed(const Duration(milliseconds: 300));
++    }
++    // this window first, then the others (a window just opened can lose its video while another
++    // one switches)
++    if (mine != pi.currentDisplay) {
++      _show(ffi, mine);
++      // until its texture is made: a window that is being made holds up the calls of this one, and
++      // the one picture that a still monitor sends came before the texture (black from then on)
++      await Future.delayed(const Duration(milliseconds: 300));
++    } else {
++      ffi.ffiModel.lastUserDisplay = mine;
++    }
++    await ffi.canvasModel.updateViewStyle();
++    var windows = 1;
++    for (final p in plan) {
++      if (p.screen == my) continue;
++      // Each one holds the session before the next is asked for: the main window first asks all of
++      // them for the monitor, one that is still being made answers with an error, and the third
++      // and fourth monitor were missing.
++      for (var i = 0; i < 50 && _count(ffi) < windows && !ffi.closed; i++) {
++        await Future.delayed(const Duration(milliseconds: 100));
++      }
++      if (ffi.closed) return;
++      await _open(ffi, p.monitor, screens[p.screen]);
++      windows++;
++    }
++    hjvDualSetTitle(ffi);
++    _changes.value++;
++    if (hjvDualSaysWayBack(byItself: byItself, before: kept)) {
++      showToast(hjvDualTexts.started(plan.length, again: byItself));
++    }
++  } catch (e) {
++    debugPrint('hjv dual: $e');
++  } finally {
++    s.busy = false;
++  }
++}
++
++/// The way back (D-2), in whichever window it is pressed: the window that opened the others
++/// stays and gets back what it had. Without such a window the pressed one stays.
++Future<void> hjvDualBack(FFI ffi) async {
++  if (!_of(ffi).opener) {
++    final answers = await _tell({'do': 'back', 'id': ffi.id});
++    if (answers.contains(true)) return;
++  }
++  await hjvDualLeave(ffi);
++}
++
++/// This window becomes the only one again: the others close, the choice is kept as off, and what
++/// the start changed here comes back (monitor, full screen, view style, title, saved frame).
++Future<void> hjvDualLeave(FFI ffi) async {
++  final s = _of(ffi);
++  if (s.busy || ffi.closed) return;
++  s.busy = true;
++  try {
++    final kept = HjvDualMemory.parse(
++        bind.mainGetPeerOptionSync(id: ffi.id, key: kHjvDualOption));
++    await bind.sessionPeerOption(
++        sessionId: ffi.sessionId,
++        name: kHjvDualOption,
++        value: kept.withOn(false).encode());
++    await _tell({'do': 'close', 'id': ffi.id});
++    // Until they are gone: the core keeps the videos of the monitors that the windows hold at the
++    // moment one of them closes or switches (flutter.rs check_remove_unused_displays), so this
++    // window changes its monitor only afterwards.
++    for (var i = 0; i < 30 && _count(ffi) > 1 && !ffi.closed; i++) {
++      await Future.delayed(const Duration(milliseconds: 100));
++    }
++    if (ffi.closed) return;
++    final pi = ffi.ffiModel.pi;
++    final former = s.formerDisplay;
++    if (s.opener &&
++        former != null &&
++        former != pi.currentDisplay &&
++        (former == kAllDisplayValue ||
++            (former >= 0 && former < pi.displays.length))) {
++      _show(ffi, former);
++    }
++    final leaveFullscreen = s.opener && !s.wasFullscreen;
++    s.on = false;
++    s.opener = false;
++    s.formerDisplay = null;
++    final wc = WindowController.fromWindowId(stateGlobal.windowId);
++    // to the front, and first: a minimised window that leaves full screen would come back from
++    // the taskbar at the screen's size (focus restores it)
++    await wc.focus();
++    if (leaveFullscreen && stateGlobal.fullscreen.isTrue) {
++      stateGlobal.setFullscreen(false);
++      await Future.delayed(const Duration(milliseconds: 300));
++      // the window gets back the frame it had before full screen, also when that screen was
++      // unplugged meanwhile: then it comes to the nearest screen
++      final rescue =
++          hjvDualRescue(_rect(await wc.getFrame()), await _readScreens());
++      if (rescue != null) {
++        await wc.setFrame(Rect.fromLTWH(rescue.x.toDouble(),
++            rescue.y.toDouble(), rescue.w.toDouble(), rescue.h.toDouble()));
++        await Future.delayed(const Duration(milliseconds: 300));
++      }
++    }
++    _keepFrame = s.joined;
++    await ffi.canvasModel.updateViewStyle();
++    // The pointer's last place belongs to the bigger window. The picture's offset follows that
++    // place without limits (model.dart moveDesktopMouse), so it would stand shifted beside a
++    // black band until the pointer comes: from the middle of the view instead.
++    final view = ffi.canvasModel.size;
++    ffi.inputModel.lastMousePos = Offset(
++        CanvasModel.leftToEdge + view.width / 2,
++        CanvasModel.topToEdge + view.height / 2);
++    ffi.canvasModel.moveDesktopMouse(view.width / 2, view.height / 2);
++    hjvDualSetTitle(ffi);
++    _changes.value++;
++  } catch (e) {
++    debugPrint('hjv dual: $e');
++  } finally {
++    s.busy = false;
++  }
++}
++
++/// remote_tab_page.dart: what another window of this app tells (kHjvDualEvent).
++dynamic hjvDualOnEvent(DesktopTabController tabs, dynamic arguments) {
++  try {
++    final m = jsonDecode(arguments as String) as Map<String, dynamic>;
++    final id = m['id'] as String;
++    final page = tabs.widget(id);
++    if (page is! RemotePage) return null;
++    final ffi = page.ffi;
++    if (!_mine(ffi) || ffi.closed) return null;
++    final s = _of(ffi);
++    switch (m['do']) {
++      case 'who':
++        // which monitor this window shows
++        return ffi.ffiModel.pi.currentDisplay;
++      case 'joined':
++        _changes.value++;
++        hjvDualSetTitle(ffi);
++      case 'left':
++        _changes.value++;
++        // after the session count went down: the title of a last window loses its number
++        hjvDualSetTitle(ffi);
++        if (m['quiet'] != true && !s.closing) {
++          final t = hjvDualTexts;
++          final display = m['display'] as int;
++          showToast(m['why'] == 'pc' ? t.gone(display) : t.closed(display));
++        }
++      case 'close':
++        // the way back or [닫기] in another window: this one goes without a word
++        s.closing = true;
++        unawaited(_closeTab(tabs, id));
++        return true;
++      case 'show':
++        // the user picked this window's monitor in another window: the two change places
++        final pi = ffi.ffiModel.pi;
++        final to = m['to'] as int;
++        if (pi.currentDisplay != m['from'] ||
++            to < 0 ||
++            to >= pi.displays.length) {
++          return false;
++        }
++        _show(ffi, to);
++        hjvDualSetTitle(ffi);
++        return true;
++      case 'back':
++        if (!s.opener) return false;
++        unawaited(hjvDualLeave(ffi));
++        return true;
++    }
++  } catch (e) {
++    debugPrint('hjv dual: $e');
++  }
++  return null;
++}
++
++/// The window title (D-4) while the session has several windows; upstream's when it has one.
++void hjvDualSetTitle(FFI ffi) {
++  try {
++    if (!_mine(ffi) || ffi.closed || ffi.id.isEmpty) return;
++    final tabs = Get.find<DesktopTabController>().state.value;
++    if (tabs.selected >= tabs.tabs.length ||
++        tabs.selectedTabInfo.key != ffi.id) {
++      return;
++    }
++    final name = getWindowNameWithId(ffi.id);
++    WindowController.fromWindowId(stateGlobal.windowId).setTitle(_count(ffi) > 1
++        ? hjvDualTexts.title(ffi.ffiModel.pi.currentDisplay, name)
++        : name);
++  } catch (e) {
++    debugPrint('hjv dual: $e');
++  }
++}
++
++/// model.dart, at the end of each login (not for a window's copy of it): the first one of a
++/// window that opened the connection takes over upstream's option and, where the user chose two
++/// monitors for this PC last time, opens them after the first picture. A later login (a
++/// reconnect) opens and places nothing: every window keeps its place and its monitor.
++Future<void> hjvDualOnPeerInfo(FFI? ffi, String peerId) async {
++  if (ffi == null) return;
++  if (!_mine(ffi)) {
++    // not a remote control session on Windows: upstream's own start, as before
++    ffi.ffiModel.tryUseAllMyDisplaysForTheRemoteSession(peerId);
++    return;
++  }
++  try {
++    final s = _of(ffi);
++    final pi = ffi.ffiModel.pi;
++    if (pi.displays.isNotEmpty && pi.currentDisplay >= pi.displays.length) {
++      // back after a cut, and the PC has fewer monitors than this window's number
++      if (await hjvDualMonitorGone(ffi)) return;
++    }
++    if (s.seen) return;
++    s.seen = true;
++    var stored = bind.mainGetPeerOptionSync(id: peerId, key: kHjvDualOption);
++    if (bind.sessionGetUseAllMyDisplaysForTheRemoteSession(
++            sessionId: ffi.sessionId) ==
++        'Y') {
++      // off for this PC, or model.dart would not bring a window back to its monitor after a cut
++      await bind.sessionSetUseAllMyDisplaysForTheRemoteSession(
++          sessionId: ffi.sessionId, value: 'N');
++      final adopted = hjvDualAdopts(stored: stored, upstreamOn: true);
++      if (adopted != null) {
++        stored = adopted;
++        await bind.sessionPeerOption(
++            sessionId: ffi.sessionId, name: kHjvDualOption, value: adopted);
++      }
++    }
++    final screens = await _readScreens();
++    // "hide the screen on connect" (hjviewer_end_lock.dart) is asked for at the first picture,
++    // with the method kept for this PC (io_loop.rs send_toggle_privacy_mode_msg)
++    final method =
++        bind.mainGetPeerOptionSync(id: peerId, key: 'privacy-mode-impl-key');
++    final hidesMonitors = hjvIsOwnSession(pi.platformAdditions) &&
++        bind.mainGetPeerOptionSync(id: peerId, key: kHjvHideOnConnectOption) ==
++            'Y' &&
++        method.isNotEmpty &&
++        !allowDisplaySwitchInPrivacyMode(pi, method);
++    if (ffi.closed ||
++        !hjvDualStartsByItself(
++            memory: HjvDualMemory.parse(stored),
++            button: _button(ffi, peerId, screens: screens.length),
++            joined: s.joined,
++            toolbarHidden: bind.sessionGetToggleOptionSync(
++                sessionId: ffi.sessionId, arg: kOptionHideToolbar),
++            hidesMonitors: hidesMonitors)) {
++      return;
++    }
++    // after the first picture: a change of monitor before it can shift the view
++    var done = false;
++    void start() {
++      if (done) return;
++      done = true;
++      hjvDualEnter(ffi, byItself: true);
++    }
++
++    ffi.imageModel.addCallbackOnFirstImage((_) => start());
++    // the picture may have come while the screens were read
++    if (ffi.ffiModel.waitForFirstImage.isFalse) start();
++  } catch (e) {
++    debugPrint('hjv dual: $e');
++  }
++}
++
++/// model.dart FFI.start. [opens]: this window opens the connection; else [display] is the monitor
++/// of a window that joins a running connection, or null for a tab that was moved to this window.
++/// A window that joins keeps its monitor over a reconnect (alone it came back with the PC's main
++/// monitor), tells the other windows, and is part of the arrangement when its monitor is one of
++/// the kept pairs.
++void hjvDualOnStart(FFI ffi, String id, bool opens, int? display) {
++  if (!_mine(ffi)) return;
++  final s = _of(ffi);
++  if (opens) {
++    // a window that is used again for a new connection saves its frame again
++    _keepFrame = false;
++    return;
++  }
++  // nothing opens by itself in a window that did not open the connection
++  s.seen = true;
++  // a window the arrangement used before and that now takes a moved tab saves its frame again
++  _keepFrame = false;
++  if (display == null) return;
++  if (_count(ffi, id) < 1) {
++    // The connection ended while this window was being made, and it would wait for a picture for
++    // ever. Closed a moment later: before the window is shown its closing is lost.
++    Future.delayed(const Duration(seconds: 1), () {
++      if (!ffi.closed) Get.find<DesktopTabController>().closeBy(id);
++    });
++    return;
++  }
++  s.joined = true;
++  ffi.ffiModel.lastUserDisplay = display;
++  final kept = HjvDualMemory.parse(
++      bind.mainGetPeerOptionSync(id: id, key: kHjvDualOption));
++  s.on = kept.on == true && kept.map.containsValue(display);
++  _keepFrame = s.on;
++  unawaited(_tell({'do': 'joined', 'id': id, 'display': display}));
++  // once start() has set the id
++  Future.delayed(Duration.zero, () => hjvDualSetTitle(ffi));
++}
++
++/// model.dart: a window that joins a running session does not send the lock screen's wake input
++/// when its picture is late (a right click at the PC's top left corner, into the user's work).
++bool hjvDualNoWake(FFI? ffi) =>
++    ffi != null && _mine(ffi) && _of(ffi).joined && _count(ffi) > 1;
++
++/// model.dart and toolbar.dart: in the arrangement every window fits its monitor to its screen,
++/// whatever view style is kept for the PC (that one is back with one window).
++String? hjvDualViewStyle(FFI? ffi) =>
++    ffi != null && _windows[ffi]?.on == true ? kRemoteViewStyleAdaptive : null;
++
++/// toolbar.dart: a click on a view style while the monitors are in separate windows says why
++/// nothing changes. In a window that is alone again the click counts, and the fitting ends.
++bool hjvDualFitsOnly(FFI ffi) {
++  final s = _windows[ffi];
++  if (s == null || !s.on) return false;
++  if (_count(ffi) <= 1) {
++    s.on = false;
++    _keepFrame = s.joined;
++    return false;
++  }
++  showToast(hjvDualTexts.fitted);
++  return true;
++}
++
++/// toolbar.dart: in a remote control session the toolbar button stands for upstream's check box
++/// 'Use all my displays for the remote session', which paired by number, acted at the next
++/// connection only and placed every window anew at each reconnect.
++bool hjvDualReplaces(FFI ffi) => _mine(ffi);
++
++/// setting_widgets.dart: upstream's default of that check box has no row any more, unless it is
++/// on. Then every PC connected for the first time opens with two monitors by itself
++/// (hjvDualAdopts), and the row is the place to turn that off.
++bool hjvDualUpstreamDefaultOn() =>
++    bind.mainGetUserDefaultOption(
++        key: kKeyUseAllMyDisplaysForTheRemoteSession) ==
++    'Y';
++
++/// model.dart: the PC lost monitors and this window's number is gone. With another window that
++/// still shows a monitor it closes (the others say D-6); true = closed, false = upstream's way.
++Future<bool> hjvDualMonitorGone(FFI? ffi) async {
++  if (ffi == null || !_mine(ffi)) return false;
++  // asked twice after a reconnect (the login, then the list of monitors): a window that is
++  // closing already shows no box of upstream's either
++  if (ffi.closed || _of(ffi).gone) return true;
++  if (_count(ffi) <= 1) return false;
++  final others = <int>[
++    for (final a in await _tell({'do': 'who', 'id': ffi.id}))
++      if (a is int) a
++  ];
++  if (ffi.closed || _of(ffi).gone) return true;
++  final pi = ffi.ffiModel.pi;
++  // its monitor came back while the others answered, and that later list was handled
++  if (pi.currentDisplay < pi.displays.length) return true;
++  if (!hjvDualClosesWhenGone(monitors: pi.displays.length, others: others)) {
++    return false;
++  }
++  _of(ffi).gone = true;
++  await _closeTab(Get.find<DesktopTabController>(), ffi.id);
++  return true;
++}
++
++/// model.dart FFI.close, before anything is cleared: returns what to call once the session is
++/// closed, so that the other windows of the session draw their button and title again and say
++/// that this one is gone (D-5, D-6). Null when nobody is to be told.
++void Function()? hjvDualLeaving(FFI ffi, bool closeSession) {
++  if (!closeSession || !_mine(ffi) || ffi.id.isEmpty) return null;
++  final s = _of(ffi);
++  final id = ffi.id, connType = ffi.connType.index;
++  final message = {
++    'do': 'left',
++    'id': id,
++    'display': ffi.ffiModel.pi.currentDisplay,
++    'quiet': s.closing,
++    'why': s.gone ? 'pc' : '',
++  };
++  return () {
++    if (bind.peerGetSessionsCount(id: id, connType: connType) < 1) return;
++    unawaited(_tell(message));
++  };
++}
++
++/// common.dart closeConnection: [닫기] in the toolbar or in a box ends the session, so every other
++/// window of it closes too. A window closed by its own frame or tab closes alone, and so does a
++/// window that joined and still waits for its picture ([취소] in its waiting box).
++void hjvDualClosesAll(DesktopTabController controller, String? id) {
++  try {
++    if (controller.tabType != DesktopTabType.remoteScreen) return;
++    final tabs = controller.state.value;
++    if (id == null && tabs.selected >= tabs.tabs.length) return;
++    final key = id ?? tabs.selectedTabInfo.key;
++    final page = controller.widget(key);
++    if (page is! RemotePage) return;
++    final ffi = page.ffi;
++    if (!_mine(ffi) || _count(ffi, key) <= 1) return;
++    if (_of(ffi).joined && ffi.ffiModel.waitForFirstImage.isTrue) return;
++    _of(ffi).closing = true;
++    unawaited(_tell({'do': 'close', 'id': key}));
++  } catch (e) {
++    debugPrint('hjv dual: $e');
++  }
++}
++
++/// common.dart saveWindowPosition: see _keepFrame.
++bool hjvDualKeepsFrame(WindowType type) =>
++    _keepFrame && type == WindowType.RemoteDesktop;
++
++/// common.dart openMonitorInTheSameTab, for a pick by the user: the window that shows the picked
++/// monitor takes this window's a moment later, and the kept pairs follow.
++void hjvDualOnPick(FFI ffi, int picked) {
++  if (!_mine(ffi)) return;
++  try {
++    final windows = _count(ffi);
++    if (windows < 2) return;
++    // after this window has switched, also to or from "all monitors", where nothing is swapped
++    Future.delayed(Duration.zero, () => hjvDualSetTitle(ffi));
++    final swap = hjvDualSwap(
++        windows: windows,
++        current: ffi.ffiModel.pi.currentDisplay,
++        picked: picked);
++    if (swap == null) return;
++    final id = ffi.id;
++    // The other window follows once this one holds its new monitor: the core keeps the videos of
++    // the monitors that the windows hold at the moment one of them switches (flutter.rs
++    // check_remove_unused_displays); switching both at once could stop one of the two.
++    Future.delayed(
++        const Duration(milliseconds: 300),
++        () =>
++            _tell({'do': 'show', 'id': id, 'from': swap.from, 'to': swap.to}));
++    if (_of(ffi).on) {
++      final kept = HjvDualMemory.parse(
++          bind.mainGetPeerOptionSync(id: ffi.id, key: kHjvDualOption));
++      final next = kept.picked(from: swap.to, to: swap.from);
++      if (!identical(next, kept)) {
++        bind.sessionPeerOption(
++            sessionId: ffi.sessionId,
++            name: kHjvDualOption,
++            value: next.encode());
++      }
++    }
++  } catch (e) {
++    debugPrint('hjv dual: $e');
++  }
++}
++
++/// common.dart tryMoveToScreenAndSetFullscreen: a window that opens on a screen gets half of that
++/// screen as its normal frame, then goes full screen there. (Upstream's 600x400 in the corner was
++/// what "exit full screen" left behind, and its "already there" test let a window stay on a
++/// screen left of or above the target.) False = upstream's way.
++Future<bool> hjvDualPlaceWindow(Rect screenRect) async {
++  if (!(isWindows || isLinux) || desktopType != DesktopType.remote) {
++    return false;
++  }
++  _keepFrame = true;
++  final wc = WindowController.fromWindowId(stateGlobal.windowId);
++  if (stateGlobal.fullscreen.isTrue) {
++    await wc.setFullscreen(false);
++    stateGlobal.setFullscreen(false, procWnd: false);
++  }
++  final f = hjvDualNormalFrame(_rect(screenRect));
++  await wc.setFrame(Rect.fromLTWH(
++      f.x.toDouble(), f.y.toDouble(), f.w.toDouble(), f.h.toDouble()));
++  // as upstream: without the pause the window is restored after it went full screen
++  Future.delayed(
++      const Duration(milliseconds: 300), () => stateGlobal.setFullscreen(true));
++  return true;
++}
++
++/// toolbar.dart: D-9.
++String hjvDualPrivacyFirst(FFI ffi) =>
++    hjvDualTexts.privacyFirst(several: _mine(ffi) && _count(ffi) > 1);
+diff --git a/flutter/lib/common/widgets/setting_widgets.dart b/flutter/lib/common/widgets/setting_widgets.dart
+index c694494..1543575 100644
+--- a/flutter/lib/common/widgets/setting_widgets.dart
++++ b/flutter/lib/common/widgets/setting_widgets.dart
+@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter_hbb/common.dart';
+ import 'package:flutter_hbb/common/hjv_style.dart';
++import 'package:flutter_hbb/common/hjviewer_dual_ui.dart';
+ import 'package:flutter_hbb/consts.dart';
+ import 'package:flutter_hbb/models/platform_model.dart';
+ import 'package:get/get.dart';
+@@ -244,7 +245,9 @@ List<(String, String)> otherDefaultSettings() {
+         'Show displays as individual windows',
+         kKeyShowDisplaysAsIndividualWindows
+       ),
+-    if (isDesktop)
++    // HJViewer: the session toolbar's two-monitor button stands for it; the row shows only while
++    // it is on, to turn it off (hjviewer_dual_ui.dart)
++    if (isDesktop && hjvDualUpstreamDefaultOn())
+       (
+         'Use all my displays for the remote session',
+         kKeyUseAllMyDisplaysForTheRemoteSession
+diff --git a/flutter/lib/common/widgets/toolbar.dart b/flutter/lib/common/widgets/toolbar.dart
+index ad0d158..87a43b4 100644
+--- a/flutter/lib/common/widgets/toolbar.dart
++++ b/flutter/lib/common/widgets/toolbar.dart
+@@ -7,6 +7,7 @@ import 'package:flutter_hbb/common.dart';
+ import 'package:flutter_hbb/common/hjv_style.dart';
+ import 'package:flutter_hbb/common/hjviewer_access.dart' show hjvRustDeskPageOk;
+ import 'package:flutter_hbb/common/hjviewer_account.dart';
++import 'package:flutter_hbb/common/hjviewer_dual_ui.dart';
+ import 'package:flutter_hbb/common/hjviewer_end_lock.dart';
+ import 'package:flutter_hbb/common/hjviewer_end_lock_ui.dart';
+ import 'package:flutter_hbb/common/shared_state.dart';
+@@ -653,10 +654,13 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
+ 
+ Future<List<TRadioMenu<String>>> toolbarViewStyle(
+     BuildContext context, String id, FFI ffi) async {
+-  final groupValue =
+-      await bind.sessionGetViewStyle(sessionId: ffi.sessionId) ?? '';
++  // HJViewer: fitted while the monitors are in separate windows; a click says so
++  final groupValue = hjvDualViewStyle(ffi) ??
++      await bind.sessionGetViewStyle(sessionId: ffi.sessionId) ??
++      '';
+   void onChanged(String? value) async {
+     if (value == null) return;
++    if (hjvDualFitsOnly(ffi)) return;
+     bind
+         .sessionSetViewStyle(sessionId: ffi.sessionId, value: value)
+         .then((_) => ffi.canvasModel.updateViewStyle());
+@@ -1011,7 +1015,9 @@ Future<List<TToggleMenu>> toolbarDisplayToggle(
+   }
+ 
+   final isMultiScreens = !isWeb && (await getScreenRectList()).length > 1;
+-  if (pi.isSupportMultiDisplay && isMultiScreens) {
++  // HJViewer: in a remote control session the toolbar's two-monitor button stands for this check
++  // box (hjviewer_dual_ui.dart)
++  if (!hjvDualReplaces(ffi) && pi.isSupportMultiDisplay && isMultiScreens) {
+     final value = bind.sessionGetUseAllMyDisplaysForTheRemoteSession(
+             sessionId: ffi.sessionId) ==
+         'Y';
+@@ -1089,7 +1095,7 @@ List<TToggleMenu> toolbarPrivacyMode(
+       return true;
+     }
+     msgBox(sessionId, 'custom-nook-nocancel-hasclose', 'info',
+-        'Please switch to Display 1 first', '', ffi.dialogManager);
++        hjvDualPrivacyFirst(ffi), '', ffi.dialogManager);
+     return false;
+   }
+ 
+diff --git a/flutter/lib/desktop/pages/remote_tab_page.dart b/flutter/lib/desktop/pages/remote_tab_page.dart
+index 240367a..b3e7bd8 100644
+--- a/flutter/lib/desktop/pages/remote_tab_page.dart
++++ b/flutter/lib/desktop/pages/remote_tab_page.dart
+@@ -21,6 +21,8 @@ import 'package:get/get.dart';
+ import 'package:bot_toast/bot_toast.dart';
+ 
+ import '../../common/hjv_style.dart';
++import '../../common/hjviewer_dual.dart';
++import '../../common/hjviewer_dual_ui.dart';
+ import '../../common/widgets/dialog.dart';
+ import '../../models/platform_model.dart';
+ 
+@@ -74,6 +76,8 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
+         }
+         WindowController.fromWindowId(params['windowId'])
+             .setTitle(getWindowNameWithId(id));
++        // HJViewer: with several windows of one session the monitor's number leads the title
++        if (remotePage is RemotePage) hjvDualSetTitle(remotePage.ffi);
+         UnreadChatCountState.find(id).value = 0;
+       };
+       tabController.add(TabInfo(
+@@ -499,6 +503,9 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
+         windowOnTop(windowId());
+       }
+       return jumpOk;
++    } else if (call.method == kHjvDualEvent) {
++      // HJViewer: another window of this session (hjviewer_dual_ui.dart)
++      return hjvDualOnEvent(tabController, call.arguments);
+     } else if (call.method == kWindowEventGetRemoteList) {
+       return tabController.state.value.tabs
+           .map((e) => e.key)
+diff --git a/flutter/lib/desktop/widgets/remote_toolbar.dart b/flutter/lib/desktop/widgets/remote_toolbar.dart
+index 6bea952..b5f0f98 100644
+--- a/flutter/lib/desktop/widgets/remote_toolbar.dart
++++ b/flutter/lib/desktop/widgets/remote_toolbar.dart
+@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter_hbb/common/widgets/audio_input.dart';
+ import 'package:flutter_hbb/common/widgets/dialog.dart';
++import 'package:flutter_hbb/common/hjviewer_dual_ui.dart';
+ import 'package:flutter_hbb/common/hjviewer_end_lock_ui.dart';
+ import 'package:flutter_hbb/common/widgets/toolbar.dart';
+ import 'package:flutter_hbb/models/chat_model.dart';
+@@ -880,6 +881,21 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
+       }
+     }));
+ 
++    // HJViewer: each of the PC's monitors on a screen of this computer, and the way back
++    // (hjviewer_dual_ui.dart)
++    toolbarItems.add(Obx(() {
++      final dual = hjvDualButtonOf(widget.ffi, widget.id);
++      if (dual == null) return const Offstage();
++      return _IconMenuButton(
++        assetName: 'assets/hjv_dual.svg',
++        tooltip: dual.tooltip,
++        onPressed: dual.onPressed,
++        color: _ToolbarTheme.blueColor,
++        hoverColor: _ToolbarTheme.hoverBlueColor,
++        hjvActive: dual.active,
++      );
++    }));
++
+     toolbarItems
+         .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
+     toolbarItems.add(_DisplayMenu(
+@@ -3790,6 +3806,10 @@ class _DraggableShowHideState extends State<_DraggableShowHide> {
+         Obx(() => collapse.isTrue
+             ? _MinimizedMonitorSwitchButton(id: widget.id, ffi: widget.ffi)
+             : const Offstage()),
++        // HJViewer: the two-monitor button also on the folded bar, one click from full screen
++        Obx(() => collapse.isTrue
++            ? hjvDualHandle(widget.ffi, widget.id, 20)
++            : const Offstage()),
+         Obx(() => buttonWrapper(
+               () {
+                 widget.setFullscreen(!isFullscreen.value);
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index 4c18f50..224ca9b 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -41,6 +41,7 @@ import '../common.dart';
+ import '../common/hjv_update.dart';
+ import '../common/hjviewer_access.dart';
+ import '../common/hjviewer_account.dart';
++import '../common/hjviewer_dual_ui.dart';
+ import '../common/hjviewer_end_lock_ui.dart';
+ import '../utils/image.dart' as img;
+ import '../common/widgets/dialog.dart';
+@@ -1214,6 +1215,8 @@ class FfiModel with ChangeNotifier {
+     );
+     waitForImageDialogShow.value = true;
+     waitForImageTimer = Timer(Duration(milliseconds: 1500), () {
++      // HJViewer: not from a window that joined a running session (hjviewer_dual_ui.dart)
++      if (hjvDualNoWake(parent.target)) return;
+       if (waitForFirstImage.isTrue && !isRefreshing) {
+         bind.sessionInputOsPassword(sessionId: sessionId, value: '');
+       }
+@@ -1517,7 +1520,9 @@ class FfiModel with ChangeNotifier {
+     notifyListeners();
+ 
+     if (!isCache) {
+-      tryUseAllMyDisplaysForTheRemoteSession(peerId);
++      // HJViewer: our own two-monitor start in place of upstream's, which ran in every window
++      // at every reconnect (hjviewer_dual_ui.dart)
++      hjvDualOnPeerInfo(parent.target, peerId);
+     }
+   }
+ 
+@@ -1710,6 +1715,8 @@ class FfiModel with ChangeNotifier {
+           updateCurDisplay(sessionId);
+         } else {
+           if (_pi.displays.isNotEmpty) {
++            // HJViewer: with several windows the one whose monitor is gone closes
++            if (await hjvDualMonitorGone(parent.target)) return;
+             // Notify to switch display
+             msgBox(sessionId, 'custom-nook-nocancel-hasclose-info', 'Prompt',
+                 'display_is_plugged_out_msg', '', parent.target!.dialogManager);
+@@ -2402,7 +2409,9 @@ class CanvasModel with ChangeNotifier {
+   updateSize() => _size = getSize();
+ 
+   updateViewStyle({refreshMousePos = true, notify = true}) async {
+-    final style = await bind.sessionGetViewStyle(sessionId: sessionId);
++    // HJViewer: fitted while the monitors are in separate windows (hjviewer_dual_ui.dart)
++    final style = hjvDualViewStyle(parent.target) ??
++        await bind.sessionGetViewStyle(sessionId: sessionId);
+     if (style == null) {
+       return;
+     }
+@@ -4209,6 +4218,8 @@ class FFI {
+       }
+       ffiModel.pi.currentDisplay = display;
+     }
++    // HJViewer: a window that joins keeps its monitor and tells the others (hjviewer_dual_ui.dart)
++    hjvDualOnStart(this, id, isNewPeer, display);
+     if (isDesktop && connType == ConnType.defaultConn) {
+       textureModel.updateCurrentDisplay(display ?? 0);
+     }
+@@ -4396,6 +4407,8 @@ class FFI {
+   /// Close the remote session.
+   Future<void> close({bool closeSession = true}) async {
+     closed = true;
++    // HJViewer: the other windows of this session learn that this one left
++    final hjvDualLeft = hjvDualLeaving(this, closeSession);
+     if (isWeb) {
+       platformFFI.clearVideoFrameCallback();
+     }
+@@ -4426,6 +4439,7 @@ class FFI {
+     inputModel.disposeSideButtonTracking();
+     if (closeSession) {
+       await bind.sessionClose(sessionId: sessionId);
++      hjvDualLeft?.call();
+     }
+     debugPrint('model $id closed');
+     id = '';
+diff --git a/flutter/test/hjviewer_dual_test.dart b/flutter/test/hjviewer_dual_test.dart
+new file mode 100644
+index 0000000..531c45c
+--- /dev/null
++++ b/flutter/test/hjviewer_dual_test.dart
+@@ -0,0 +1,366 @@
++import 'dart:io';
++
++import 'package:flutter_hbb/common/hjviewer_dual.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++// Two monitors on both sides (hjviewer_dual.dart): which monitor of the PC goes to which screen of
++// this computer, when the toolbar offers it and when it offers the way back, what is kept per PC,
++// and the texts, without the bridge. At the end: the shared files call the module where the
++// design (docs/architecture.md 5-13) says.
++
++HjvRect r(int x, int y, [int w = 1920, int h = 1080]) => HjvRect(x, y, w, h);
++
++// 's1=m2 s2=m1': screen 1 shows monitor 2, screen 2 shows monitor 1 (numbers as the user sees them)
++String pairs(List<HjvRect> monitors, List<HjvRect> screens, int my, int current,
++    {HjvDualMemory? memory}) {
++  final p = hjvDualPlan(
++      monitors: monitors,
++      screens: screens,
++      myScreen: my,
++      current: current,
++      memory: memory);
++  return p == null
++      ? 'none'
++      : p.map((e) => 's${e.screen + 1}=m${e.monitor + 1}').join(' ');
++}
++
++void main() {
++  final two = [r(0, 0), r(1920, 0)];
++
++  test('left stays left and above stays above, whatever the numbers are', () {
++    // the same arrangement on both sides
++    expect(pairs(two, two, 0, 0), 's1=m1 s2=m2');
++    // the PC's second monitor stands on the left: it comes to the left screen, where this window is
++    expect(pairs([r(0, 0), r(-1920, 0)], two, 0, 0), 's1=m2 s2=m1');
++    // both have the second one on the left, and the PC lists its monitors the other way round
++    expect(pairs([r(-1920, 0), r(0, 0)], [r(0, 0), r(-1920, 0)], 0, 1),
++        's1=m2 s2=m1');
++    // one above the other on both sides: the upper monitor on the upper screen
++    expect(pairs([r(0, 0), r(0, 1080)], [r(0, 0), r(0, -1080)], 0, 0),
++        's1=m2 s2=m1');
++    // other sizes, scaled screens and shifted edges do not change left and right
++    expect(
++        pairs([r(0, 0, 2560, 1440), r(2560, 180)],
++            [r(0, 0), r(1920, -540, 3840, 2160)], 0, 0),
++        's1=m1 s2=m2');
++    expect(
++        pairs([r(-1920, 0), r(0, 0, 1280, 1024)],
++            [r(0, 0), r(1920, 0, 1600, 900)], 0, 1),
++        's1=m1 s2=m2');
++    // the window may be on the right screen, or show all monitors
++    expect(pairs(two, two, 1, 0), 's1=m1 s2=m2');
++    expect(pairs(two, two, 0, -1), 's1=m1 s2=m2');
++  });
++
++  test(
++      'side by side against one above the other: the picture stays where it is',
++      () {
++    final stacked = [r(0, 0), r(0, -1080)];
++    expect(pairs(two, stacked, 0, 0), 's1=m1 s2=m2');
++    expect(pairs(two, stacked, 0, 1), 's1=m2 s2=m1');
++    expect(pairs(two, stacked, 1, 0), 's1=m2 s2=m1');
++  });
++
++  test('unequal counts: as many windows as the smaller side, neighbours first',
++      () {
++    final row3 = [r(-1920, 0), r(0, 0), r(1920, 0)];
++    // PC 2, this computer 3, the window in the middle: its right neighbour is taken
++    expect(pairs(two, row3, 1, 0), 's2=m1 s3=m2');
++    // the window on the left or on the right screen of three
++    expect(pairs(two, [r(0, 0), r(1920, 0), r(3840, 0)], 0, 0), 's1=m1 s2=m2');
++    expect(pairs(two, [r(0, 0), r(1920, 0), r(3840, 0)], 2, 0), 's2=m1 s3=m2');
++    // PC 3, this computer 2: the monitor shown now and its neighbour; the third by the menu
++    expect(pairs(row3, two, 0, 1), 's1=m2 s2=m3');
++    expect(pairs([r(0, 0), r(1920, 0), r(3840, 0)], two, 0, 0), 's1=m1 s2=m2');
++    // the window shows the rightmost of three: it stays among the two, on the right
++    expect(pairs([r(0, 0), r(1920, 0), r(3840, 0)], two, 0, 2), 's1=m2 s2=m3');
++    // three and three, the PC lists from right to left
++    expect(pairs([r(1920, 0), r(0, 0), r(-1920, 0)], row3, 1, 1),
++        's1=m3 s2=m2 s3=m1');
++    // nothing to do with one monitor or one screen
++    expect(pairs([r(0, 0)], two, 0, 0), 'none');
++    expect(pairs(two, [r(0, 0)], 0, 0), 'none');
++    expect(pairs(two, two, 5, 0), 'none');
++  });
++
++  test('a swap by the user is kept for the same monitors and screens only', () {
++    final memory = HjvDualMemory(
++        on: true, monitors: two, screens: two, map: const {0: 0, 1: 1});
++    // the user picks monitor 2 in the window of monitor 1: the two change places
++    final swapped = memory.picked(from: 0, to: 1);
++    expect(swapped.map, {0: 1, 1: 0});
++    expect(pairs(two, two, 0, 0, memory: swapped), 's1=m2 s2=m1');
++    expect(pairs(two, two, 1, 1, memory: swapped), 's1=m2 s2=m1');
++    // a monitor that no window showed takes the place
++    expect(memory.picked(from: 1, to: 2).map, {0: 0, 1: 2});
++    expect(memory.picked(from: 5, to: 1).map, {0: 0, 1: 1});
++    expect(memory.picked(from: 0, to: -1).map, {0: 0, 1: 1});
++    // another arrangement on either side: by place again
++    expect(pairs([r(0, 0), r(1920, 0, 1280, 1024)], two, 0, 0, memory: swapped),
++        's1=m1 s2=m2');
++    expect(pairs(two, [r(0, 0), r(1920, 0, 1600, 900)], 0, 0, memory: swapped),
++        's1=m1 s2=m2');
++    // a window on a screen the kept pairs do not hold: by place again
++    final three = [r(0, 0), r(1920, 0), r(3840, 0)];
++    final onTwo = HjvDualMemory(
++        on: true, monitors: two, screens: three, map: const {0: 1, 1: 0});
++    expect(pairs(two, three, 2, 0, memory: onTwo), 's2=m1 s3=m2');
++    expect(pairs(two, three, 0, 0, memory: onTwo), 's1=m2 s2=m1');
++  });
++
++  test('what is kept per PC survives the round trip and bad values', () {
++    final memory = HjvDualMemory(
++        on: true,
++        monitors: [r(0, 0), r(1920, 0, 1280, 1024)],
++        screens: [r(0, 0), r(-1600, 180, 1600, 900)],
++        map: const {1: 0, 0: 1});
++    const text =
++        'Y|0,0,1920,1080;1920,0,1280,1024/0,0,1920,1080;-1600,180,1600,900|0:1,1:0';
++    expect(memory.encode(), text);
++    final back = HjvDualMemory.parse(text);
++    expect(back.on, isTrue);
++    expect(back.monitors, memory.monitors);
++    expect(back.screens, memory.screens);
++    expect(back.map, {0: 1, 1: 0});
++    expect(back.withOn(false).encode(), 'N${text.substring(1)}');
++    expect(HjvDualMemory.parse('').on, isNull);
++    expect(HjvDualMemory.parse('').encode(), '');
++    expect(HjvDualMemory.parse('Y').on, isTrue);
++    expect(HjvDualMemory.parse('N').encode(), 'N');
++    expect(HjvDualMemory.parse('later').on, isNull);
++    for (final bad in [
++      'Y|0,0,1920,1080|0:0',
++      'Y|0,0,1920/0,0,1920,1080|0:0',
++      'Y|0,0,1920,0/0,0,1920,1080|0:0',
++      'Y|0,0,1920,1080/0,0,1920,1080|a:0',
++      'Y|0,0,1920,1080/0,0,1920,1080|0',
++    ]) {
++      final m = HjvDualMemory.parse(bad);
++      expect(m.on, isTrue, reason: bad);
++      expect(m.map, isEmpty, reason: bad);
++    }
++    // pairs that do not fit the lists are not used
++    final wrong = HjvDualMemory(
++        on: true, monitors: two, screens: two, map: const {0: 1, 1: 1});
++    expect(pairs(two, two, 0, 0, memory: wrong), 's1=m1 s2=m2');
++  });
++
++  test(
++      'the button: the offer with two and two, the way back with several windows',
++      () {
++    HjvDualButton b(
++            {bool desktop = true,
++            bool multiDisplay = true,
++            bool texture = true,
++            int windows = 1,
++            int monitors = 2,
++            int screens = 2,
++            bool switchAllowed = true,
++            int tabs = 1}) =>
++        hjvDualButton(
++            desktop: desktop,
++            multiDisplay: multiDisplay,
++            texture: texture,
++            windows: windows,
++            monitors: monitors,
++            screens: screens,
++            switchAllowed: switchAllowed,
++            tabs: tabs);
++    expect(b(), HjvDualButton.offer);
++    expect(b(monitors: 3, screens: 4), HjvDualButton.offer);
++    // nothing changes for one monitor or one screen
++    expect(b(monitors: 1), HjvDualButton.none);
++    expect(b(screens: 1), HjvDualButton.none);
++    expect(b(desktop: false), HjvDualButton.none);
++    expect(b(multiDisplay: false), HjvDualButton.none);
++    expect(b(texture: false), HjvDualButton.none);
++    expect(b(switchAllowed: false), HjvDualButton.none);
++    expect(b(tabs: 2), HjvDualButton.none);
++    // the way back never gets lost, whatever else changed meanwhile
++    expect(b(windows: 2), HjvDualButton.back);
++    expect(
++        b(
++            windows: 3,
++            monitors: 1,
++            screens: 1,
++            texture: false,
++            switchAllowed: false,
++            tabs: 2),
++        HjvDualButton.back);
++    expect(b(windows: 2, desktop: false), HjvDualButton.none);
++    expect(hjvDualCount(2, 3), 2);
++    expect(hjvDualCount(3, 2), 2);
++    expect(hjvDualCount(3, 3), 3);
++  });
++
++  test('it opens by itself only where it was chosen for this PC last time', () {
++    bool starts(String stored,
++            {HjvDualButton button = HjvDualButton.offer,
++            bool joined = false,
++            bool toolbarHidden = false,
++            bool hidesMonitors = false}) =>
++        hjvDualStartsByItself(
++            memory: HjvDualMemory.parse(stored),
++            button: button,
++            joined: joined,
++            toolbarHidden: toolbarHidden,
++            hidesMonitors: hidesMonitors);
++    expect(starts('Y'), isTrue);
++    expect(
++        starts('Y|0,0,1920,1080;1920,0,1920,1080/0,0,1920,1080|0:0'), isTrue);
++    // never chosen, or left by "back to one window"
++    expect(starts(''), isFalse);
++    expect(starts('N'), isFalse);
++    // one screen today, a window that joined, a reconnect with windows open, a hidden toolbar
++    expect(starts('Y', button: HjvDualButton.none), isFalse);
++    expect(starts('Y', button: HjvDualButton.back), isFalse);
++    expect(starts('Y', joined: true), isFalse);
++    expect(starts('Y', toolbarHidden: true), isFalse);
++    // "hide the screen on connect" with a method that takes the PC's monitors away
++    expect(starts('Y', hidesMonitors: true), isFalse);
++    // upstream's option, set before 1.9.5, is taken over once and never overrules a choice
++    expect(hjvDualAdopts(stored: '', upstreamOn: true), 'Y');
++    expect(hjvDualAdopts(stored: '', upstreamOn: false), isNull);
++    expect(hjvDualAdopts(stored: 'N', upstreamOn: true), isNull);
++    expect(hjvDualAdopts(stored: 'Y', upstreamOn: true), isNull);
++    // where the way back is: each time it opened by itself, and at the first press for a PC
++    bool says(String stored, {bool byItself = false}) => hjvDualSaysWayBack(
++        byItself: byItself, before: HjvDualMemory.parse(stored));
++    expect(says('Y', byItself: true), isTrue);
++    expect(says(''), isTrue);
++    expect(says('N'), isFalse);
++    expect(says('Y'), isFalse);
++  });
++
++  test(
++      'a pick of the other window\'s monitor swaps; a lost monitor closes its window',
++      () {
++    expect(hjvDualSwap(windows: 2, current: 0, picked: 1), (from: 1, to: 0));
++    expect(hjvDualSwap(windows: 1, current: 0, picked: 1), isNull);
++    expect(hjvDualSwap(windows: 2, current: 1, picked: 1), isNull);
++    expect(hjvDualSwap(windows: 2, current: 0, picked: -1), isNull);
++    expect(hjvDualSwap(windows: 2, current: -1, picked: 1), isNull);
++    // the PC has one monitor left: the window of monitor 2 closes, as monitor 1 is still shown
++    expect(hjvDualClosesWhenGone(monitors: 1, others: [0]), isTrue);
++    expect(hjvDualClosesWhenGone(monitors: 2, others: [2, -1]), isTrue);
++    // no other window shows a monitor that is left: this one stays, the session goes on
++    expect(hjvDualClosesWhenGone(monitors: 1, others: [2]), isFalse);
++    expect(hjvDualClosesWhenGone(monitors: 1, others: []), isFalse);
++  });
++
++  test('a window belongs to the screen that holds most of it', () {
++    final screens = [r(0, 0), r(1920, 0, 2560, 1440), r(0, -1080)];
++    expect(hjvDualScreenOf(r(100, 100, 1300, 740), screens), 0);
++    expect(hjvDualScreenOf(r(1920, 0, 2560, 1440), screens), 1);
++    expect(hjvDualScreenOf(r(1500, 200, 1000, 600), screens), 1);
++    expect(hjvDualScreenOf(r(300, -900, 800, 600), screens), 2);
++    // off every screen: the nearest
++    expect(hjvDualScreenOf(r(9000, 0, 800, 600), screens), 1);
++    expect(hjvDualScreenOf(r(0, 0, 800, 600), []), -1);
++    // the frame before full screen lies inside its screen, also at negative places
++    expect(hjvDualNormalFrame(r(1920, 0, 2560, 1440)).toString(),
++        '2560,360,1280,720');
++    expect(hjvDualNormalFrame(r(-1600, 180, 1600, 900)).toString(),
++        '-1200,405,800,450');
++    // back from full screen to a frame whose screen was unplugged: to the screen that is left
++    final left = [r(0, 0, 2880, 1620)];
++    expect(hjvDualRescue(r(3360, 270, 960, 540), left).toString(),
++        '720,405,1440,810');
++    expect(hjvDualRescue(r(-32000, -32000, 160, 28), left).toString(),
++        '720,405,1440,810');
++    // a frame that is on a screen stays, also when only a part of it is
++    expect(hjvDualRescue(r(300, 200, 1300, 740), left), isNull);
++    expect(hjvDualRescue(r(2800, 1500, 1300, 740), left), isNull);
++    expect(hjvDualRescue(r(2875, 200, 1300, 740), left), isNotNull);
++    expect(hjvDualRescue(r(300, 200, 1300, 740), []), isNull);
++  });
++
++  test('the texts in Korean and English', () {
++    const ko = HjvDualTexts(true), en = HjvDualTexts(false);
++    expect(ko.offer(2), '모니터 2개로 보기');
++    expect(ko.offer(3), '모니터 3개로 보기');
++    expect(en.offer(2), 'Use 2 monitors');
++    expect(en.offer(3), 'Use 3 monitors');
++    expect(ko.back, '한 창으로 돌아가기');
++    expect(en.back, 'Back to one window');
++    expect(ko.title(1, '연구실 PC - Remote Desktop - HJViewer'),
++        '모니터 2 - 연구실 PC - Remote Desktop - HJViewer');
++    expect(en.title(0, 'Lab PC - HJViewer'), 'Monitor 1 - Lab PC - HJViewer');
++    expect(ko.title(-1, 'PC'), '모든 모니터 - PC');
++    expect(ko.closed(1), '모니터 2 창이 닫혔습니다. 연결은 계속됩니다.');
++    expect(en.closed(1),
++        'The "Monitor 2" window was closed. The connection goes on.');
++    expect(ko.gone(1), '원격 PC에서 모니터가 빠져 모니터 2 창을 닫았습니다.');
++    expect(ko.started(2, again: true),
++        "지난번처럼 모니터 2개로 열었습니다.\n한 창으로 보려면 도구 모음의 '한 창으로 돌아가기' 단추를 누르세요.");
++    expect(ko.started(3, again: false), startsWith('모니터 3개로 열었습니다.'));
++    expect(en.started(2, again: true),
++        "Opened on 2 monitors as last time.\nTo see one window again, press 'Back to one window' on the toolbar.");
++    expect(en.started(2, again: false), startsWith('Opened on 2 monitors.\n'));
++    expect(ko.fitted, contains('화면에 맞춰'));
++    expect(ko.noScreen, contains('찾지 못했습니다'));
++    expect(ko.privacyFirst(several: false), '먼저 모니터 1로 바꾸세요.');
++    expect(ko.privacyFirst(several: true), contains('한 창으로 돌아간 뒤'));
++    for (final t in [ko, en]) {
++      for (final s in [
++        t.offer(2),
++        t.back,
++        t.fitted,
++        t.noScreen,
++        t.started(2, again: true),
++        t.started(2, again: false)
++      ]) {
++        expect(s.trim(), s);
++        expect(s, isNot(contains('  ')));
++      }
++    }
++  });
++
++  // The hooks: each shared file calls the module at the place the design names. A merge of
++  // upstream that drops one would bring an old fault back without any other test noticing.
++  String src(String path) => File(path).readAsStringSync();
++
++  test('the session screens call the module', () {
++    final model = src('lib/models/model.dart');
++    expect(model, contains('hjvDualOnPeerInfo(parent.target, peerId)'));
++    // upstream's own placing ran in every window at every reconnect
++    expect(
++        RegExp(r'^\s*tryUseAllMyDisplaysForTheRemoteSession\(peerId\);',
++                multiLine: true)
++            .hasMatch(model),
++        isFalse);
++    for (final hook in [
++      'hjvDualNoWake(parent.target)',
++      'hjvDualMonitorGone(parent.target)',
++      'hjvDualViewStyle(parent.target)',
++      'hjvDualOnStart(this, id,',
++      'hjvDualLeaving(this, closeSession)',
++    ]) {
++      expect(model, contains(hook), reason: hook);
++    }
++    final common = src('lib/common.dart');
++    for (final hook in [
++      'hjvDualClosesAll(controller, id)',
++      'hjvDualKeepsFrame(type)',
++      'hjvDualOnPick(ffi, i)',
++      'hjvDualPlaceWindow(screenRect)',
++    ]) {
++      expect(common, contains(hook), reason: hook);
++    }
++    final tab = src('lib/desktop/pages/remote_tab_page.dart');
++    expect(tab, contains('call.method == kHjvDualEvent'));
++    expect(tab, contains('hjvDualSetTitle('));
++    final bar = src('lib/desktop/widgets/remote_toolbar.dart');
++    expect(bar, contains('hjvDualButtonOf(widget.ffi, widget.id)'));
++    expect(bar, contains('hjvDualHandle(widget.ffi, widget.id'));
++    expect(File('assets/hjv_dual.svg').existsSync(), isTrue);
++    final menu = src('lib/common/widgets/toolbar.dart');
++    expect(menu, contains('hjvDualFitsOnly(ffi)'));
++    expect(menu, contains('hjvDualPrivacyFirst(ffi)'));
++    expect(menu, isNot(contains("'Please switch to Display 1 first'")));
++    // upstream's switch is gone from the session menu; its default shows only while it is on
++    expect(menu, contains('if (!hjvDualReplaces(ffi) &&'));
++    expect(src('lib/common/widgets/setting_widgets.dart'),
++        contains('if (isDesktop && hjvDualUpstreamDefaultOn())'));
++  });
++}

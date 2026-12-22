@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 23:18:20 +0900
+Subject: [PATCH 231/259] hjviewer: review fixes for a PC that opens on two
+ monitors by itself
+
+A PC that is remembered with two monitors opens its second window by itself after the first
+picture. When the user had gone to another window of the app while it connected, to type an ID, a
+message or a command for another PC, the new window came to the front and took the keyboard, and
+what was typed went on to this PC without a click.
+
+hjvDualEnter (flutter/lib/common/hjviewer_dual_ui.dart) only left a minimised window alone. By
+itself it now opens nothing unless its window is in front when the picture comes
+(stateGlobal.isFocused). The button opens the monitors later, as it did.
+
+The question stands before anything the function waits for. On Linux the app grabs the keyboard
+right after the first picture, and the window counts that as a lost focus: asked later, 3 of 12
+connections stayed in one window although nobody had clicked. Windows has a keyboard hook in its
+place, which should not touch the focus.
+
+Run with two test desktops on Linux: with a click on the main window before the picture, 4 of 4
+connections took the keyboard away before the change and none of 8 does now; without a click 32
+of 32 opened by themselves. Not run on Windows yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common/hjviewer_dual_ui.dart | 4 ++++
+ flutter/test/hjviewer_dual_test.dart     | 6 ++++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/flutter/lib/common/hjviewer_dual_ui.dart b/flutter/lib/common/hjviewer_dual_ui.dart
+index 7d6236d..e866e0b 100644
+--- a/flutter/lib/common/hjviewer_dual_ui.dart
++++ b/flutter/lib/common/hjviewer_dual_ui.dart
+@@ -260,6 +260,10 @@ Future<void> _open(FFI ffi, int monitor, HjvRect screen) =>
+ Future<void> hjvDualEnter(FFI ffi, {bool byItself = false}) async {
+   final s = _of(ffi);
+   if (s.busy || ffi.closed) return;
++  // By itself only in the window that is in front: a new window takes the keyboard, and what the
++  // user typed in another window of this app went on to this PC. Asked before anything is waited
++  // for: on Linux the keyboard grab after the first picture counts as a lost focus.
++  if (byItself && stateGlobal.isFocused.isFalse) return;
+   s.busy = true;
+   try {
+     final pi = ffi.ffiModel.pi;
+diff --git a/flutter/test/hjviewer_dual_test.dart b/flutter/test/hjviewer_dual_test.dart
+index 531c45c..ad40daf 100644
+--- a/flutter/test/hjviewer_dual_test.dart
++++ b/flutter/test/hjviewer_dual_test.dart
+@@ -363,4 +363,10 @@ void main() {
+     expect(src('lib/common/widgets/setting_widgets.dart'),
+         contains('if (isDesktop && hjvDualUpstreamDefaultOn())'));
+   });
++
++  test('nothing opens by itself while the user types in another window', () {
++    // a new window takes the keyboard: what was typed in another window of this app went to the PC
++    expect(src('lib/common/hjviewer_dual_ui.dart'),
++        contains('if (byItself && stateGlobal.isFocused.isFalse) return;'));
++  });
+ }

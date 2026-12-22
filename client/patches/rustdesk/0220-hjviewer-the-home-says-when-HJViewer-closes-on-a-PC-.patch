@@ -1,0 +1,307 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 17:02:34 +0900
+Subject: [PATCH 220/259] hjviewer: the home says when HJViewer closes on a PC
+ that nobody logs in on, and its window closes with it
+
+What was seen: with the commits before, the server of an installed Windows
+PC that nobody logs in on ends after five minutes without use, and the main
+window's process ends 10 s after the service went to sleep
+(src/hjviewer_idle/win.rs, window). The window itself knew nothing of it: it
+went without a word before it and without one when HJViewer was opened
+again, and also under an open login or support code dialog while its user
+looked something up in another program.
+
+What changes, once a second with the home's other reads of the core
+(hjviewer_access.dart, _readPc) and on Windows only:
+- The notice that this PC is not connected (P1) gets a second paragraph:
+  the rule while the count runs; in its last minute, how to stay; and in a
+  window that came after HJViewer had closed, that it had, that it is on
+  again and that a login keeps it on. The notice is drawn again when the
+  paragraph changes, not every second.
+- While a dialog of the main window is open and the count runs, the core
+  hears so and takes it for use, for 15 minutes at most: a dialog that
+  somebody forgot does not keep the PC for good.
+  OverlayDialogManager.hasDialog is the one addition to a shared file
+  (common.dart).
+- Once the service sleeps, the window closes as it does for its user: its
+  frame is saved (tabbar_widget.dart, onWindowClose), then the sub windows,
+  which an ended session leaves hidden, are closed and the app after them
+  (common.dart, onActiveWindowChanged). Not through onWindowClose itself:
+  that only hides the main window while another window is active or when a
+  link had started HJViewer. The process's own end after 10 s stays behind
+  it.
+
+Left alone: every PC for which the core counts nothing, so a PC bound to an
+account, one with a ticket, an app that is not installed, the phones and the
+other desktops: their texts and windows are as they were. The bridge is
+the same, and no button or toast is new.
+
+Known limits: P1 is on the home, so a window that shows its settings tab
+closes without the last minute's words. A screen reader hears P1's title
+when P1 comes; the paragraph is read on the card, not when it changes
+(HjvCallout's live region is the title).
+
+The new test in hjviewer_access_test.dart holds what is read from the core,
+which paragraph P1 shows when, the texts and the dialog's 15 minutes. It
+does not compile without the change, and it fails when the last minute no
+longer goes before the other lines or a dialog holds for good. The timer,
+the dialogs and the closing were run once against a stand-in of the core
+and of the window plugins on Linux, not on Windows.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common.dart                       |  3 +
+ flutter/lib/common/hjviewer_access.dart       | 53 +++++++++++++-
+ flutter/lib/common/hjviewer_access_texts.dart | 69 +++++++++++++++++++
+ flutter/test/hjviewer_access_test.dart        | 36 ++++++++++
+ 4 files changed, 159 insertions(+), 2 deletions(-)
+
+diff --git a/flutter/lib/common.dart b/flutter/lib/common.dart
+index 3b6b388..342a2d1 100644
+--- a/flutter/lib/common.dart
++++ b/flutter/lib/common.dart
+@@ -999,6 +999,9 @@ class OverlayDialogManager {
+   bool existing(String tag) {
+     return _dialogs.keys.contains(tag);
+   }
++
++  /// HJViewer: whether a dialog is open (the idle exit's bounded hold, hjviewer_access.dart).
++  bool get hasDialog => _dialogs.isNotEmpty;
+ }
+ 
+ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
+diff --git a/flutter/lib/common/hjviewer_access.dart b/flutter/lib/common/hjviewer_access.dart
+index 790e41d..f58b910 100644
+--- a/flutter/lib/common/hjviewer_access.dart
++++ b/flutter/lib/common/hjviewer_access.dart
+@@ -37,6 +37,7 @@ import 'package:flutter_hbb/models/state_model.dart';
+ import 'package:flutter_hbb/utils/http_service.dart' as http;
+ import 'package:flutter_hbb/utils/multi_window_manager.dart';
+ import 'package:get/get.dart';
++import 'package:window_manager/window_manager.dart';
+ 
+ /// An account build (src/hjviewer_account), the only one that carries access tickets.
+ final bool _accountBuild = !isWeb && _commonSync('hjv-account') == 'Y';
+@@ -206,6 +207,52 @@ void _untilRetry(int retryAt, StateSetter setState, bool Function() closed) {
+   });
+ }
+ 
++/// The idle exit's line under P1, as the core counts (an installed Windows PC).
++final _idleLine = HjvIdleLine.none.obs;
++
++/// Seconds for which a dialog of the main window has been open without a break.
++int _idleDialog = 0;
++bool _idleClosing = false;
++
++/// Every second on Windows, with _readPc: P1's second paragraph, the word that a dialog is open
++/// while the count runs (it keeps the PC for kHjvIdleDialogHold), and the window's end once the
++/// service sleeps.
++void _idleTick() {
++  final idle = hjvIdleOf(_commonSync(kHjvIdleKey));
++  if (idle.gone) {
++    if (!_idleClosing) {
++      _idleClosing = true;
++      unawaited(_idleClose());
++    }
++    return;
++  }
++  _idleDialog = gFFI.dialogManager.hasDialog ? _idleDialog + 1 : 0;
++  if (idle.left >= 0 && hjvIdleDialogHolds(_idleDialog)) {
++    unawaited(bind
++        .mainSetCommon(key: kHjvIdleKey, value: 'stay')
++        .catchError((Object e) => debugPrint('hjv: $e')));
++  }
++  _idleLine.value = hjvIdleLine(idle);
++}
++
++/// The main window's own close (tabbar_widget.dart) with onActiveWindowChanged (common.dart)
++/// after it, whichever window is active: the frame saved, the sub windows, which an ended
++/// session leaves hidden, closed, then the app.
++Future<void> _idleClose() async {
++  try {
++    await saveWindowPosition(WindowType.Main, flush: true);
++  } catch (e) {
++    debugPrint('idle: the window position was not saved: $e');
++  }
++  try {
++    await rustDeskWinManager.closeAllSubWindows();
++  } catch (e) {
++    debugPrint('idle: the sub windows did not close: $e');
++  }
++  await windowManager.setPreventClose(false);
++  await windowManager.close();
++}
++
+ // ---- the hooks ----
+ 
+ /// main.dart, beside hjvInitAccount: the app's start and each return to the front have Rust look
+@@ -246,6 +293,7 @@ void _readPc() {
+   if (_guestUntil.value != 0 && _guestUntil.value <= _unixNow()) {
+     _guestUntil.value = 0;
+   }
++  if (isWindows) _idleTick();
+ }
+ 
+ /// handleMsgBox (model.dart): hbbs refused the session for access (msgbox `hjv-access-error`).
+@@ -742,7 +790,8 @@ class _HjvAccessPcHomeState extends State<_HjvAccessPcHome> {
+                 tone: HjvTone.warning,
+                 icon: Icons.cloud_off_rounded,
+                 title: t.pcTitle,
+-                text: _gateCodes.value ? t.pcTextCodes : t.pcText,
++                text: hjvIdleText(_gateCodes.value ? t.pcTextCodes : t.pcText,
++                    t, _idleLine.value),
+                 actions: [
+                   for (final action in hjvPcActions(
+                       canLogIn: !bind.isDisableAccount(),
+@@ -799,7 +848,7 @@ class _HjvAccessPcHomeState extends State<_HjvAccessPcHome> {
+         tone: HjvTone.warning,
+         icon: Icons.cloud_off_rounded,
+         title: t.pcLoggedInTitle,
+-        text: cause?.$1 ?? t.pcCheckAgain,
++        text: hjvIdleText(cause?.$1 ?? t.pcCheckAgain, t, _idleLine.value),
+         actions: [
+           if (cause != null) _button(cause.$2, cause.$3, outline: true),
+         ]);
+diff --git a/flutter/lib/common/hjviewer_access_texts.dart b/flutter/lib/common/hjviewer_access_texts.dart
+index d05b5dc..e5b9a50 100644
+--- a/flutter/lib/common/hjviewer_access_texts.dart
++++ b/flutter/lib/common/hjviewer_access_texts.dart
+@@ -395,6 +395,65 @@ HjvPcHome hjvPcHome(
+   return HjvPcHome.none;
+ }
+ 
++/// The idle exit of an installed Windows PC (src/hjviewer_idle.rs). main_get_common's key:
++/// `{"left":<seconds until HJViewer ends, -1 while nothing counts>,"woke":<the server had ended
++/// by itself before this window came>,"gone":<the service sleeps: this window closes>}`;
++/// main_set_common's word `stay`: a dialog of the main window is open.
++const kHjvIdleKey = 'hjv-idle';
++
++/// The last stretch of the count, in seconds: P1's paragraph says how to stay.
++const kHjvIdleSoon = 60;
++
++/// How long an open dialog of the main window keeps the PC, in seconds: a dialog that somebody
++/// forgot does not keep it for good.
++const kHjvIdleDialogHold = 15 * 60;
++
++class HjvIdle {
++  final int left;
++  final bool woke;
++  final bool gone;
++  const HjvIdle({this.left = -1, this.woke = false, this.gone = false});
++}
++
++/// What the core said; nothing counts when it cannot be read (another platform, an app that is
++/// not installed).
++HjvIdle hjvIdleOf(String text) {
++  try {
++    final value = jsonDecode(text);
++    if (value is Map) {
++      final left = value['left'];
++      return HjvIdle(
++          left: left is int ? left : -1,
++          woke: value['woke'] == true,
++          gone: value['gone'] == true);
++    }
++  } catch (_) {}
++  return const HjvIdle();
++}
++
++/// P1's second paragraph: the last minute first, then that HJViewer had closed and is on again,
++/// then the rule while the count runs.
++enum HjvIdleLine { none, rule, soon, woke }
++
++HjvIdleLine hjvIdleLine(HjvIdle idle) {
++  if (idle.left >= 0 && idle.left <= kHjvIdleSoon) return HjvIdleLine.soon;
++  if (idle.woke) return HjvIdleLine.woke;
++  return idle.left < 0 ? HjvIdleLine.none : HjvIdleLine.rule;
++}
++
++/// P1's text with the idle exit's line as a second paragraph.
++String hjvIdleText(String text, HjvAccessTexts t, HjvIdleLine line) =>
++    switch (line) {
++      HjvIdleLine.none => text,
++      HjvIdleLine.rule => '$text\n\n${t.idleRule}',
++      HjvIdleLine.soon => '$text\n\n${t.idleSoon}',
++      HjvIdleLine.woke => '$text\n\n${t.idleWoke}',
++    };
++
++/// Whether a dialog that has been open for `seconds` still keeps the PC.
++bool hjvIdleDialogHolds(int seconds) =>
++    seconds > 0 && seconds <= kHjvIdleDialogHold;
++
+ /// Whether the PC home's notice carries the filled [로그인] (P1 of a PC without a login, G2): the
+ /// window's other login buttons (G3, the placeholder of a tab that needs a login) are then plain
+ /// or none, so that a window has one filled [로그인].
+@@ -634,6 +693,16 @@ class HjvAccessTexts {
+   String get pcStatusLoggedIn =>
+       _t('서버에 연결되지 않음', 'Not connected to the server');
+ 
++  // the idle exit of an installed Windows PC (the doc 5-3): P1's second paragraph while the
++  // count runs, in its last minute, and in a window that came after HJViewer had closed
++  String get idleRule => _t('이 상태로 5분 동안 HJViewer를 쓰지 않으면 자동으로 종료됩니다.',
++      'If HJViewer is not used for 5 minutes in this state, it closes by itself.');
++  String get idleSoon => _t('HJViewer를 쓰지 않고 있어 1분 안에 종료됩니다. 계속 쓰려면 이 창을 누르세요.',
++      'HJViewer is not in use and closes within a minute. Click this window to keep using it.');
++  String get idleWoke => _t(
++      '서버에 연결되지 않은 채 5분 동안 쓰지 않아 종료했던 HJViewer를 다시 켰습니다. 로그인해서 이 PC를 내 PC 목록에 두면 종료되지 않습니다.',
++      'HJViewer had closed after 5 minutes without use while not connected to the server, and is on again. Log in and keep this PC in My PCs, and it stays on.');
++
+   // P2: the PC's access password, and the home's line while its ticket holds
+   String get pcPasswordText => _t(
+       '이용 비밀번호를 넣으면 이 PC가 최대 12시간 동안 연결을 받습니다. PC를 다시 시작하거나 Windows에서 로그아웃하면 그 전에 끝나고, 끝나면 다시 넣어야 합니다.',
+diff --git a/flutter/test/hjviewer_access_test.dart b/flutter/test/hjviewer_access_test.dart
+index 3f02729..740b083 100644
+--- a/flutter/test/hjviewer_access_test.dart
++++ b/flutter/test/hjviewer_access_test.dart
+@@ -46,6 +46,9 @@ List<String> texts(HjvAccessTexts t) => [
+       t.pcLoggedInTitle,
+       t.pcCheckAgain,
+       t.pcStatusLoggedIn,
++      t.idleRule,
++      t.idleSoon,
++      t.idleWoke,
+       t.pcPasswordText,
+       t.pcGuestToast('18:30'),
+       t.pcGuestOn,
+@@ -363,6 +366,39 @@ void main() {
+     expect(hjvUntilText(DateTime(2026, 10, 18, 6, 7), now), '10/18 06:07');
+   });
+ 
++  test('the idle exit: what the core says and what P1 shows of it', () {
++    expect(kHjvIdleKey, 'hjv-idle');
++    // nothing counts: another platform, an app that is not installed, an answer not read
++    expect(hjvIdleLine(hjvIdleOf('')), HjvIdleLine.none);
++    expect(hjvIdleLine(hjvIdleOf('nonsense')), HjvIdleLine.none);
++    expect(hjvIdleLine(hjvIdleOf('{"left":-1,"woke":false,"gone":false}')),
++        HjvIdleLine.none);
++    final idle = hjvIdleOf('{"left":42,"woke":true,"gone":true}');
++    expect([idle.left, idle.woke, idle.gone], [42, true, true]);
++    HjvIdleLine line(int left, {bool woke = false}) =>
++        hjvIdleLine(HjvIdle(left: left, woke: woke));
++    expect(line(300), HjvIdleLine.rule);
++    expect(line(kHjvIdleSoon + 1), HjvIdleLine.rule);
++    expect(line(kHjvIdleSoon), HjvIdleLine.soon);
++    expect(line(0), HjvIdleLine.soon);
++    // a window that came after HJViewer had closed says so, but for the last minute
++    expect(line(-1, woke: true), HjvIdleLine.woke);
++    expect(line(300, woke: true), HjvIdleLine.woke);
++    expect(line(30, woke: true), HjvIdleLine.soon);
++    expect(hjvIdleText('P1', ko, HjvIdleLine.none), 'P1');
++    expect(hjvIdleText('P1', ko, HjvIdleLine.rule),
++        'P1\n\n이 상태로 5분 동안 HJViewer를 쓰지 않으면 자동으로 종료됩니다.');
++    expect(hjvIdleText('P1', en, HjvIdleLine.soon),
++        'P1\n\nHJViewer is not in use and closes within a minute. Click this window to keep using it.');
++    expect(hjvIdleText('P1', ko, HjvIdleLine.woke),
++        'P1\n\n서버에 연결되지 않은 채 5분 동안 쓰지 않아 종료했던 HJViewer를 다시 켰습니다. 로그인해서 이 PC를 내 PC 목록에 두면 종료되지 않습니다.');
++    // an open dialog keeps the PC for a quarter of an hour, not for good
++    expect(hjvIdleDialogHolds(0), false);
++    expect(hjvIdleDialogHolds(1), true);
++    expect(hjvIdleDialogHolds(kHjvIdleDialogHold), true);
++    expect(hjvIdleDialogHolds(kHjvIdleDialogHold + 1), false);
++  });
++
+   test('the server\'s mode (GET /api/hjv/access) and what it makes of a logout',
+       () {
+     expect(kHjvAccessPath, '/api/hjv/access');

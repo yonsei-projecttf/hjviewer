@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 03:31:27 +0900
+Subject: [PATCH 257/259] hjviewer: a picture fitted while the soft keyboard is
+ up or going is not put where the one before stood
+
+What the user could see on a phone: with the key bar pinned, or its Ctrl, Alt or Shift on, the
+keyboard was closed and the monitor button tapped within about 0.6 s. The other monitor then
+stood too small at the left edge (1920x1080 after 2560x1440: zoom 0.152 instead of 0.203, a
+quarter of the width empty) until the phone was turned, the picture was pinched or a monitor of
+another size was shown. The monitor button of this series makes that order easy; before, the way
+to another monitor led through a dialog. The same came, in 1.9.4 too, when the phone was turned
+while the keyboard was open, and when the monitor on the page changed its size or was pulled out
+meanwhile.
+
+Why: when the soft keyboard comes up, CanvasModel (flutter/lib/models/model.dart) keeps the
+picture's place and zoom (saveMobileOffsetBeforeSoftKeyboard), and 100 ms after the keyboard is
+reported gone it puts them back (restoreMobileOffsetAfterSoftKeyboard), whatever was fitted in
+between. A key bar that stays reports the keyboard 500 ms after it is built (KeyHelpTools in
+flutter/lib/mobile/pages/remote_page.dart), so for 0.6 s a monitor that is shown is fitted first
+and then gets the place and zoom of the one before. Nothing fits it again by itself.
+
+What changes: with the place and zoom the model keeps the view style they were taken in. When
+the view's width or the monitor's width or height is another one at the time to put them back,
+they are dropped, and updateViewStyle fits the picture 400 ms later, when the keyboard has slid
+away. That wait runs on the timer that put them back, which the next keyboard and the end of the
+session cancel.
+
+Tried with the phone's whole session page on a stand-in bridge, with the iOS and the Android
+flag: the monitor button 200 ms and 400 ms after the keyboard, a turn of the phone, a new size
+from the PC and a monitor pulled out, each with the keyboard open, are fitted now and were not
+before; a zoom from before the keyboard comes back as it did. Not tried on a device. No test in
+the tree: it would take that stand-in.
+
+Left alone: a keyboard that goes with the same monitor in the same size and the phone held as
+before: the place and zoom from before the keyboard come back as they did. Monitors of the same
+size are not told apart: the other one gets the place and zoom of the first, as before.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/models/model.dart | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index c01fa85..75123ed 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -2896,10 +2896,13 @@ class CanvasModel with ChangeNotifier {
+     });
+   }
+ 
++  ViewStyle _styleBeforeMobileSoftKeyboard = ViewStyle.defaultViewStyle();
++
+   void saveMobileOffsetBeforeSoftKeyboard() {
+     _timerMobileRestoreCanvasOffset?.cancel();
+     _offsetBeforeMobileSoftKeyboard = Offset(_x, _y);
+     _scaleBeforeMobileSoftKeyboard = _scale;
++    _styleBeforeMobileSoftKeyboard = _lastViewStyle;
+   }
+ 
+   void restoreMobileOffsetAfterSoftKeyboard() {
+@@ -2911,6 +2914,18 @@ class CanvasModel with ChangeNotifier {
+       return;
+     }
+     _timerMobileRestoreCanvasOffset = Timer(Duration(milliseconds: 100), () {
++      // HJViewer: another monitor, another size of it, or the phone was turned meanwhile: what was
++      // saved is not for this picture; fitted again once the keyboard has slid away.
++      final saved = _styleBeforeMobileSoftKeyboard;
++      if (saved.width != _lastViewStyle.width ||
++          saved.displayWidth != _lastViewStyle.displayWidth ||
++          saved.displayHeight != _lastViewStyle.displayHeight) {
++        _offsetBeforeMobileSoftKeyboard = null;
++        _scaleBeforeMobileSoftKeyboard = null;
++        _timerMobileRestoreCanvasOffset =
++            Timer(const Duration(milliseconds: 400), updateViewStyle);
++        return;
++      }
+       updateSize();
+       _x = targetOffset.dx;
+       _y = targetOffset.dy;

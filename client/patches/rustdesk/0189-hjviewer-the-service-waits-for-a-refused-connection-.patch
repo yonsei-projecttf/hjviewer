@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ysfaculty <haejin.cho@yonsei.ac.kr>
 Date: Wed, 11 Nov 2026 23:04:05 +0900
-Subject: [PATCH 189/194] hjviewer: the service waits for a refused connection
+Subject: [PATCH 189/259] hjviewer: the service waits for a refused connection
  window to go and starts its own
 
 With the connection window's pipe checked, the service's process

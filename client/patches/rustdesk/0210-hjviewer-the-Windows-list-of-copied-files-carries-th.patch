@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:04:18 +0900
+Subject: [PATCH 210/259] hjviewer: the Windows list of copied files carries
+ the file sizes
+
+The list of copied files went out without FD_FILESIZE. The pasting side then asked for the
+size of every file with a request of its own and waited for each answer, for the whole list
+and inside Explorer's GetData, before the paste began: the wait grew with the number of
+files, not with their size, and one late or failed answer threw the whole list away.
+Upstream's report: 45 small files took seconds, 50 files left Explorer with the hourglass
+and copied nothing, one file of 32 MB pasted at once. The sending side now writes each
+file's size into the list and sets the flag, and the pasting side, which reads the size from
+the list when the flag is set (1.9.0 and later do), sends no size requests. A file whose
+attributes or size cannot be read now fails the copy, as one that cannot be opened did before;
+it used to go out as a folder or with a wrong size. The callback that reports a file copy
+comes at the first file that has content, where it was the last file of the list, so a copy
+that is cut short is reported too. size_t in the Rust declarations is pointer-sized (no change
+on 64-bit Windows).
+
+Backported from rustdesk/rustdesk 66992ab7378af5052fde486c00cbde6aaa613160 (clipboard: declare file sizes in the Windows file list (#16240)), by rustdesk.
+Upstream's diff unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ libs/clipboard/src/platform/windows.rs  |  3 +-
+ libs/clipboard/src/windows/wf_cliprdr.c | 44 +++++++++++++++++++++----
+ 2 files changed, 40 insertions(+), 7 deletions(-)
+
+diff --git a/libs/clipboard/src/platform/windows.rs b/libs/clipboard/src/platform/windows.rs
+index 20c516d..b9767f5 100644
+--- a/libs/clipboard/src/platform/windows.rs
++++ b/libs/clipboard/src/platform/windows.rs
+@@ -29,7 +29,8 @@ const CHANNEL_RC_NO_MEMORY: u32 = 12;
+ /// used by FreeRDP to represent errors.
+ const ERROR_INTERNAL_ERROR: u32 = 0x54F;
+ 
+-pub type size_t = ::std::os::raw::c_ulonglong;
++// Pointer-sized like C's size_t. bindgen on x64 emitted c_ulonglong, which is wrong on 32-bit.
++pub type size_t = usize;
+ pub type __vcrt_bool = bool;
+ pub type wchar_t = ::std::os::raw::c_ushort;
+ 
+diff --git a/libs/clipboard/src/windows/wf_cliprdr.c b/libs/clipboard/src/windows/wf_cliprdr.c
+index d646557..a397d2b 100644
+--- a/libs/clipboard/src/windows/wf_cliprdr.c
++++ b/libs/clipboard/src/windows/wf_cliprdr.c
+@@ -2750,14 +2750,15 @@ static FILEDESCRIPTORW *wf_cliprdr_get_file_descriptor(WCHAR *file_name, size_t
+ 		return NULL;
+ 	}
+ 
+-	// to-do: use `fd->dwFlags = FD_ATTRIBUTES | FD_FILESIZE | FD_WRITESTIME | FD_PROGRESSUI`.
+-	// We keep `fd->dwFlags = FD_ATTRIBUTES | FD_WRITESTIME | FD_PROGRESSUI` for compatibility.
+-	// fd->dwFlags = FD_ATTRIBUTES | FD_FILESIZE | FD_WRITESTIME | FD_PROGRESSUI;
+ 	fd->dwFlags = FD_ATTRIBUTES | FD_WRITESTIME | FD_PROGRESSUI;
+ 	fd->dwFileAttributes = GetFileAttributesW(file_name);
+ 	if (fd->dwFileAttributes == INVALID_FILE_ATTRIBUTES)
+ 	{
+-		// TODO: debug handle some errors
++		// INVALID_FILE_ATTRIBUTES has FILE_ATTRIBUTE_DIRECTORY set, so the entry would go out as
++		// an empty directory in place of the file.
++		CloseHandle(hFile);
++		free(fd);
++		return NULL;
+ 	}
+ 
+ 	if (!GetFileTime(hFile, NULL, NULL, &fd->ftLastWriteTime))
+@@ -2765,7 +2766,34 @@ static FILEDESCRIPTORW *wf_cliprdr_get_file_descriptor(WCHAR *file_name, size_t
+ 		fd->dwFlags &= ~FD_WRITESTIME;
+ 	}
+ 
+-	fd->nFileSizeLow = GetFileSize(hFile, &fd->nFileSizeHigh);
++	// Announce the size in the file list. Without FD_FILESIZE the receiving side cannot
++	// trust the size fields, so CliprdrStream_New() asks for each file's size with its own
++	// FILECONTENTS_SIZE request and blocks on the reply. Those requests are made for every
++	// entry up front, while the shell is inside IDataObject::GetData(), so the cost grows
++	// with the number of files and not with their size.
++	//
++	// GetFileSize() reports failure as INVALID_FILE_SIZE, which cannot be told apart from a
++	// genuine 4GB-1 file without GetLastError(). A directory gets no size: whatever the
++	// handle FILE_FLAG_BACKUP_SEMANTICS lets us open above reports is not a file size. A
++	// file whose size cannot be read is rejected rather than sent with the flag off: the
++	// Unix receiver reads the size fields whether or not the flag is set, for compatibility
++	// with older Windows senders, and would take the zero for an empty file.
++	if ((fd->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
++	{
++		LARGE_INTEGER file_size = {0};
++
++		if (!GetFileSizeEx(hFile, &file_size) || file_size.QuadPart < 0)
++		{
++			CloseHandle(hFile);
++			free(fd);
++			return NULL;
++		}
++
++		fd->nFileSizeLow = file_size.LowPart;
++		fd->nFileSizeHigh = (DWORD)file_size.HighPart;
++		fd->dwFlags |= FD_FILESIZE;
++	}
++
+ 	if ((wcslen(file_name + pathLen) + 1) > sizeof(fd->cFileName) / sizeof(fd->cFileName[0]))
+ 	{
+ 		// The file name is too long, which is not a normal case.
+@@ -2843,8 +2871,12 @@ static BOOL wf_cliprdr_add_to_file_arrays(wfClipboard *clipboard, WCHAR *full_fi
+ 		return FALSE;
+ 	}
+ 
++	// Receivers never read an empty file, so the audit waits for the first file with content.
+ 	if ((clipboard->fileDescriptor[clipboard->nFiles]->dwFileAttributes &
+-		 FILE_ATTRIBUTE_DIRECTORY) == 0) {
++		 FILE_ATTRIBUTE_DIRECTORY) == 0 &&
++		(clipboard->fileDescriptor[clipboard->nFiles]->nFileSizeLow |
++		 clipboard->fileDescriptor[clipboard->nFiles]->nFileSizeHigh) != 0 &&
++		clipboard->first_file_index == (size_t)-1) {
+ 		clipboard->first_file_index = clipboard->nFiles;
+ 	}
+ 

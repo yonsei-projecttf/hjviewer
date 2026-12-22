@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:18:53 +0900
+Subject: [PATCH 222/259] hjviewer: review fixes for the tray's tooltip once
+ HJViewer is opened again
+
+What a person would see: they log in to Windows on a PC whose HJViewer had
+ended, and open it. The tray icon comes back with its orange dot, but its
+tooltip says "Service is running" instead of that the PC is not connected to
+the server, until the tooltip changes the next time.
+
+Why: the tray starts with "Service is running", hears that the service
+sleeps and hides its icon. When the server answers again,
+hjviewer_access::tray_options lets the icon show and has the new tooltip
+drawn, both at once. The event loop (src/tray.rs, make_tray) set the tooltip
+first and showed the icon after that, in HjvTray::tick. Windows takes no
+tooltip for an icon it does not have, tray-icon's set_tooltip then returns
+without keeping the text, and set_visible registers the icon with the old
+one.
+
+What changes: tick runs before the tooltip's message is taken.
+
+Left alone: upstream's lines for that message, and tick itself. Where no icon
+is hidden, so on every bound PC, the order makes no difference.
+
+Windows only code: type-checked for x86_64-pc-windows-msvc, not run there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/tray.rs | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/tray.rs b/src/tray.rs
+index 1285d11..dcd7cb7 100644
+--- a/src/tray.rs
++++ b/src/tray.rs
+@@ -256,6 +256,10 @@ fn make_tray() -> hbb_common::ResultType<()> {
+             }
+         }
+ 
++        // HJViewer: first, as a tray icon that is hidden takes no tooltip
++        #[cfg(windows)]
++        hjv_tray.tick(&_tray_icon, &tray_menu, open_func);
++
+         #[cfg(windows)]
+         if let Ok(data) = ipc_receiver.try_recv() {
+             match data {
+@@ -269,9 +273,6 @@ fn make_tray() -> hbb_common::ResultType<()> {
+                 _ => {}
+             }
+         }
+-
+-        #[cfg(windows)]
+-        hjv_tray.tick(&_tray_icon, &tray_menu, open_func);
+     });
+ }
+ 

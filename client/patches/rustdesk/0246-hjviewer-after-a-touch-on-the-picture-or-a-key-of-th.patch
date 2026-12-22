@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 20:52:18 +0900
+Subject: [PATCH 246/259] hjviewer: after a touch on the picture or a key of
+ the bar, the Android keyboard starts a new syllable
+
+Whatever may move the PC's caret (a finger on the picture, a key of the bar,
+a shortcut, a reconnect, the app coming back) starts the hidden field over
+with the next generation of its text; a value the keyboard built on the old
+text is dropped. The soft keyboard's Enter stays a key event and is no reason
+to start over.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart | 43 +++++++++++++++++++++--
+ flutter/lib/models/input_model.dart       |  3 ++
+ 2 files changed, 44 insertions(+), 2 deletions(-)
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index 99c83ab..baf3a16 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -102,6 +102,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   DateTime? _iosSoftKeyboardFirstChange;
+   final _softKeyboardLog = SoftKeyboardLog();
+   final _softKeyboardMirror = SoftKeyboardMirror();
++  // While the soft keyboard's own keys are being sent: they must not start
++  // the field over (_startSoftKeyboardOver).
++  bool _sendingSoftKeyboardEdit = false;
+ 
+   final _blockableOverlayState = BlockableOverlayState();
+ 
+@@ -160,6 +163,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+       _textController.text = _softKeyboardMirror.fieldText;
+       _textController.addListener(_mirrorSoftKeyboard);
+       inputModel.softKeyboardKey = _softKeyboardKey;
++      // A touch, a click or a key of the key bar makes the keyboard forget
++      // the syllable it has open.
++      inputModel.flushSoftKeyboardText = _startSoftKeyboardOver;
+     }
+     gFFI.chatModel
+         .changeCurrentKey(MessageKey(widget.id, ChatModel.clientModeID));
+@@ -174,6 +180,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+       }
+       _disableAndroidSoftKeyboard(
+           isKeyboardVisible: keyboardVisibilityController.isVisible);
++      // After a reconnect the PC may not have what the field holds.
++      _startSoftKeyboardOver();
+       Future.delayed(const Duration(seconds: 1), _hjvMaybeShowGuide);
+     });
+     WidgetsBinding.instance.addObserver(this);
+@@ -197,7 +205,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   Future<void> dispose() async {
+     WidgetsBinding.instance.removeObserver(this);
+     _hjvAutoRefresh.cancel();
+-    if (inputModel.flushSoftKeyboardText == _flushIOSSoftKeyboardInput) {
++    if (inputModel.flushSoftKeyboardText == _flushIOSSoftKeyboardInput ||
++        inputModel.flushSoftKeyboardText == _startSoftKeyboardOver) {
+       inputModel.flushSoftKeyboardText = null;
+     }
+     if (inputModel.softKeyboardKey == _softKeyboardKey) {
+@@ -287,6 +296,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   void didChangeAppLifecycleState(AppLifecycleState state) {
+     if (state == AppLifecycleState.resumed) {
+       trySyncClipboard();
++      // The keyboard starts anew when the app comes back.
++      _startSoftKeyboardOver();
+     }
+   }
+ 
+@@ -512,6 +523,17 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     _resetSoftKeyboardText();
+   }
+ 
++  // A touch, a click, a key of the key bar or a shortcut moves the caret of
++  // the PC or changes what stands before it. A syllable or a word the
++  // keyboard still has open would be replaced at the new place on the next
++  // key (Backspaces there, then the whole word): start the field over, which
++  // makes the keyboard forget it.
++  void _startSoftKeyboardOver() {
++    if (!isAndroid || _sendingSoftKeyboardEdit) return;
++    if (_softKeyboardMirror.isUntouched(_textController.value)) return;
++    _resetSoftKeyboardMirror();
++  }
++
+   void _resetSoftKeyboardMirror() {
+     _softKeyboardLog.note('reset');
+     final text = _softKeyboardMirror.startOver();
+@@ -532,7 +554,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     final edit = _softKeyboardMirror.update(value);
+     if (edit != null) {
+       _softKeyboardLog.edit(edit, hotkey: inputModel.keyBarHotkey);
+-      _sendSoftKeyboardEdit(edit);
++      _sendingSoftKeyboardEdit = true;
++      try {
++        _sendSoftKeyboardEdit(edit);
++      } finally {
++        _sendingSoftKeyboardEdit = false;
++      }
+     }
+     _tidySoftKeyboardMirror();
+   }
+@@ -581,6 +608,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   // the hidden field: the field takes it, and _mirrorSoftKeyboard sends what
+   // changed. Sent as a key with the field left as it was, the keyboard finds
+   // its Backspace undone and drops the next syllable (ㅎㅏㄴ for 한).
++  //
++  // Its Enter goes to the PC as a key, as ever, but not as one that starts
++  // the field over: the keyboard may already compose the next letter.
+   KeyEventResult? _softKeyboardKey(KeyEvent e) {
+     if (!_showEdit || !_mobileFocusNode.hasFocus) return null;
+     if (!isSoftKeyboardKey(e.physicalKey.usbHidUsage)) return null;
+@@ -590,6 +620,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+         keyboard.isMetaPressed) {
+       return null;
+     }
++    if (e.logicalKey == LogicalKeyboardKey.enter) {
++      _sendingSoftKeyboardEdit = true;
++      try {
++        inputModel.legacyKeyboardMode(e);
++      } finally {
++        _sendingSoftKeyboardEdit = false;
++      }
++      return KeyEventResult.handled;
++    }
+     if (e.logicalKey != LogicalKeyboardKey.backspace) return null;
+     if (_softKeyboardMirror.isStale(_textController.text)) {
+       // Dart still holds a dropped value, and the field would delete in it.
+diff --git a/flutter/lib/models/input_model.dart b/flutter/lib/models/input_model.dart
+index d45ad9d..a51214c 100644
+--- a/flutter/lib/models/input_model.dart
++++ b/flutter/lib/models/input_model.dart
+@@ -1620,6 +1620,9 @@ class InputModel {
+     _windowRect = null;
+     if (isViewOnly && !showMyCursor) return;
+     if (isViewCamera) return;
++    // Before the touch or the click moves the PC's caret: a tap is sent only
++    // some 300 ms after the finger has lifted, about when the next key comes.
++    flushSoftKeyboardText?.call();
+ 
+     // Track mouse down events for duplicate detection on iOS.
+     final nowMs = DateTime.now().millisecondsSinceEpoch;

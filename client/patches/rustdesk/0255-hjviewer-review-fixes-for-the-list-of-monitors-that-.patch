@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 02:42:56 +0900
+Subject: [PATCH 255/259] hjviewer: review fixes for the list of monitors that
+ comes with a refresh
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+What the user would have seen with a PC of 1.9.5 and the Windows app, an older one too: at every
+refresh the open dialog closed, the chat window went away and stayed away when a new message
+came, and a page that had been scrolled was back at its top left corner. Not only with the
+menu's 새로 고침: the desktop app asks for a new picture at each switch of monitors, for a new
+window, and by itself whenever it falls behind.
+
+Why: the PC answers a refresh with its list of monitors (hjv_list_again in
+src/server/connection/hjv_refresh_list.rs). The desktop's session page stands in an Obx that
+reads that list (flutter/lib/desktop/pages/remote_page.dart), so every list builds it anew, one
+with the same values too.
+
+What changes: the PC sends the list to the phone apps only. It knows them by the platform in
+their login: "Android", and "Unknown: iOS" from an iPhone or iPad. The list is there for 1.9.4's
+phone app above all, whose picture it puts right at the one refresh that app asks for by itself;
+and a phone's page does not read the list where its picture and its dialogs are.
+
+What it costs: a Windows app up to 1.9.4 whose list is behind the PC's is put right by a switch
+to another monitor and back, as with a PC of 1.9.4, and not by a refresh.
+
+Left alone: what a phone gets, and the list that the PC sends to everybody when a monitor
+changes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/server/connection/hjv_refresh_list.rs | 28 +++++++++++++++++++++--
+ src/server/hjv_picture.rs                 |  6 ++---
+ 2 files changed, 29 insertions(+), 5 deletions(-)
+
+diff --git a/src/server/connection/hjv_refresh_list.rs b/src/server/connection/hjv_refresh_list.rs
+index decf959..e791a5c 100644
+--- a/src/server/connection/hjv_refresh_list.rs
++++ b/src/server/connection/hjv_refresh_list.rs
+@@ -1,4 +1,4 @@
+-//! HJViewer: a viewer that asks for a new picture gets the PC's list of monitors first (1.9.5).
++//! HJViewer: a phone that asks for a new picture gets the PC's list of monitors first (1.9.5).
+ use super::*;
+ 
+ impl Connection {
+@@ -6,8 +6,12 @@ impl Connection {
+     /// connection's queue makes every video service begin anew (the PeerInfo arm of the loop);
+     /// this one does not, and the refresh after it begins only what the viewer asked for.
+     /// Cameras have no such list.
++    ///
++    /// Not to a desktop app: it builds its session page anew for every list (dialogs and the chat
++    /// window close, the page goes back to its corner), and it asks for a new picture by itself
++    /// at each switch of monitors and whenever it falls behind.
+     pub(super) async fn hjv_list_again(&mut self) {
+-        if self.view_camera {
++        if self.view_camera || !is_phone(&self.lr.my_platform) {
+             return;
+         }
+         if let Some(msg) = crate::server::hjv_picture::list_again() {
+@@ -15,3 +19,23 @@ impl Connection {
+         }
+     }
+ }
++
++/// `my_platform` as the phone apps send it (client.rs): whoami says "Unknown: iOS" on an iPhone.
++fn is_phone(my_platform: &str) -> bool {
++    my_platform == "Android" || my_platform.ends_with("iOS")
++}
++
++#[cfg(test)]
++mod tests {
++    use super::is_phone;
++
++    #[test]
++    fn hjv_picture_list_goes_with_a_refresh_to_phones_only() {
++        for phone in ["Android", "Unknown: iOS"] {
++            assert!(is_phone(phone), "{phone}");
++        }
++        for desktop in ["Windows", "Linux", "Mac OS"] {
++            assert!(!is_phone(desktop), "{desktop}");
++        }
++    }
++}
+diff --git a/src/server/hjv_picture.rs b/src/server/hjv_picture.rs
+index da6a24e..843773b 100644
+--- a/src/server/hjv_picture.rs
++++ b/src/server/hjv_picture.rs
+@@ -1,6 +1,6 @@
+ //! HJViewer: the PC's side of the remote picture (1.9.5). A capturer that starts with another
+ //! geometry than the PC's list tells the viewers of its monitor, in the queue of its frames and
+-//! before the first of them. A viewer that asks for a new picture gets the PC's list again. And
++//! before the first of them. A phone that asks for a new picture gets the PC's list again. And
+ //! the log says what the viewers were told.
+ use super::{
+     display_service,
+@@ -59,8 +59,8 @@ pub fn list_told_msg(what: &str, msg: &Message) {
+     }
+ }
+ 
+-/// For a viewer that asked for a new picture: the list, as the display service tells it. The
+-/// viewer's own may be an older one (overtaken on the way, or written over by the login answer in
++/// For a phone that asked for a new picture: the list, as the display service tells it. The
++/// phone's own may be an older one (overtaken on the way, or written over by the login answer in
+ /// the app), and an app up to 1.9.4 cannot see that; its refresh puts it right.
+ pub fn list_again() -> Option<Message> {
+     let msg = display_service::hjv_list_msg()?;

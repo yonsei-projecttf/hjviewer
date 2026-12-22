@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 16:31:19 +0900
+Subject: [PATCH 219/259] hjviewer: the tray's notice says that HJViewer may
+ close on a PC that nobody logs in on
+
+What was seen: with the idle exit, a PC that nobody logs in on closes its
+HJViewer after five minutes without use. The Windows notice that comes a
+minute after the server began to refuse the PC (hjviewer_access::tray_notice)
+told only that the PC takes no connections, so a person who works in another
+program saw the window and the tray icon go without a word before it.
+
+What changes: for a PC that no account holds, the notice's two texts (Korean
+and English) go on with "HJViewer may close in a few minutes; opening it
+turns it on again". It says "may", as the PC stays while HJViewer is used.
+
+Left alone: when the notice comes (after 60 seconds, once in twelve hours at
+most), what a click on it does, and the two texts of a PC that a login bound:
+such a PC is never ended. Known limit: the tray tells the two apart by the
+option hjv-pwless-state, so a PC whose binding is gone while that option
+still says why (revoked) keeps the bound PC's text, which does not speak of
+the end; HJViewer's home says it once it is opened again.
+
+The test the_trays_notice_tells_a_bound_pc_to_look_in_the_app holds the new
+texts; it fails with the old ones.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/hjviewer_access.rs       | 4 ++--
+ src/hjviewer_access/tests.rs | 4 ++--
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/hjviewer_access.rs b/src/hjviewer_access.rs
+index 7c49b3c..bedc48e 100644
+--- a/src/hjviewer_access.rs
++++ b/src/hjviewer_access.rs
+@@ -573,13 +573,13 @@ pub(crate) fn tray_link(password: bool) -> String {
+ fn tray_notice(korean: bool, bound: bool) -> &'static str {
+     match (korean, bound) {
+         (true, false) => {
+-            "이 PC는 지금 연결을 받지 않습니다. 로그인하거나 이용 비밀번호를 넣으세요."
++            "이 PC는 지금 연결을 받지 않습니다. 로그인하거나 이용 비밀번호를 넣으세요. 그러지 않으면 HJViewer가 몇 분 뒤 종료될 수 있습니다. 다시 열면 켜집니다."
+         }
+         (true, true) => {
+             "로그인했지만 서버가 이 PC를 받지 않고 있습니다. HJViewer를 열어 까닭을 확인하세요."
+         }
+         (false, false) => {
+-            "This PC is not accepting connections right now. Log in or enter the access password."
++            "This PC is not accepting connections right now. Log in or enter the access password. Otherwise HJViewer may close in a few minutes; opening it turns it on again."
+         }
+         (false, true) => {
+             "You are logged in, but the server is not accepting this PC. Open HJViewer to see why."
+diff --git a/src/hjviewer_access/tests.rs b/src/hjviewer_access/tests.rs
+index d25c765..60fc418 100644
+--- a/src/hjviewer_access/tests.rs
++++ b/src/hjviewer_access/tests.rs
+@@ -378,7 +378,7 @@ fn the_trays_two_items_show_only_while_a_pc_without_a_login_is_refused() {
+ fn the_trays_notice_tells_a_bound_pc_to_look_in_the_app() {
+     assert_eq!(
+         tray_notice(true, false),
+-        "이 PC는 지금 연결을 받지 않습니다. 로그인하거나 이용 비밀번호를 넣으세요."
++        "이 PC는 지금 연결을 받지 않습니다. 로그인하거나 이용 비밀번호를 넣으세요. 그러지 않으면 HJViewer가 몇 분 뒤 종료될 수 있습니다. 다시 열면 켜집니다."
+     );
+     assert_eq!(
+         tray_notice(true, true),
+@@ -386,7 +386,7 @@ fn the_trays_notice_tells_a_bound_pc_to_look_in_the_app() {
+     );
+     assert_eq!(
+         tray_notice(false, false),
+-        "This PC is not accepting connections right now. Log in or enter the access password."
++        "This PC is not accepting connections right now. Log in or enter the access password. Otherwise HJViewer may close in a few minutes; opening it turns it on again."
+     );
+     assert_eq!(
+         tray_notice(false, true),

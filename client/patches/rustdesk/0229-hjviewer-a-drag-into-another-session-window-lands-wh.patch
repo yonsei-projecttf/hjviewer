@@ -1,0 +1,242 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 20:53:28 +0900
+Subject: [PATCH 229/259] hjviewer: a drag into another session window lands
+ where the pointer is
+
+With a PC shown in two windows, something dragged with the left button from one window into the
+other could end up somewhere else than under the pointer. While the button is held every move
+still comes to the window it was pressed in, and handlePointerDevicePos
+(flutter/lib/models/input_model.dart) finds the window at that place and turns the place into
+that window's picture. Two things were wrong there.
+
+The scaling. On Windows a window's frame counts in pixels of the screen, and the pointer in the
+units of the window it was pressed in. The way to the other window was divided by the scaling
+of the pressed one, and the rest was read as the other window's own units. Between screens with
+different scalings the place was off by their ratio: on the way from a 150 % screen, the middle
+of a 1920 pixels wide screen at 100 % came out at a third of it. The place is now multiplied by
+that ratio (flutter/lib/common/hjviewer_dual_drag.dart). With equal scalings the numbers stay
+what they were.
+
+The top edge. processEventToPeer cut a place above the pressed window to its top edge before
+the other windows were looked at. So nothing could be dragged into a window on a screen above,
+nor into the part of a screen beside it that reaches higher. The cut now comes after that look.
+
+Two more faults of the same path turned up with test desktops on Linux, and are part of this
+change:
+
+- Every session window answers when a drag asks for the other windows, another PC's as well. A
+  drag over such a window, also where it only lay behind the full screen window, went to some
+  other place on this PC. The answer now names its PC (flutter/lib/desktop/pages/
+  remote_tab_page.dart), and the windows of another PC are left out.
+- The places of the other windows were kept after the drag. When the window went full screen
+  later, moving in a part of it without a button, and the next click there, went to another
+  place or to the other monitor. The first move without a button now drops them.
+
+Unchanged: with a single session window open every place is what it was, and so are a drag with
+the right or the middle button, which the Windows engine does not follow out of its window, and
+touch. Not run on Windows yet: the numbers for it were checked by running the changed functions
+on their own, with Windows frames and scalings from 100 to 350 %.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common/hjviewer_dual_drag.dart    | 23 +++++++
+ .../lib/desktop/pages/remote_tab_page.dart    |  2 +
+ flutter/lib/models/input_model.dart           | 24 +++++++-
+ flutter/test/hjviewer_dual_drag_test.dart     | 61 +++++++++++++++++++
+ 4 files changed, 109 insertions(+), 1 deletion(-)
+ create mode 100644 flutter/lib/common/hjviewer_dual_drag.dart
+ create mode 100644 flutter/test/hjviewer_dual_drag_test.dart
+
+diff --git a/flutter/lib/common/hjviewer_dual_drag.dart b/flutter/lib/common/hjviewer_dual_drag.dart
+new file mode 100644
+index 0000000..3cc78ba
+--- /dev/null
++++ b/flutter/lib/common/hjviewer_dual_drag.dart
+@@ -0,0 +1,23 @@
++// A drag that goes on from one session window into another (docs/architecture.md 5-13): the part
++// of input_model.dart's path between the windows that depends on the screens' scaling, without
++// Flutter and without the bridge.
++
++/// input_model.dart: a drag with the button held goes on into another window of the session, and
++/// upstream counts the place there in this window's scaling. The factor that turns it into the
++/// other window's: [ratio] is this window's device pixel ratio, [otherWidth] the other window's
++/// width in physical pixels, [otherViewWidth] the width of its picture area in its own logical
++/// pixels (the whole window in full screen). 1 where the two scalings are the same within 5 %
++/// (a window's edges), so that equal scaling keeps upstream's numbers, and 1 on systems other
++/// than Windows, where frames are in logical pixels.
++double hjvDualDragScale({
++  required bool windows,
++  required double ratio,
++  required double otherWidth,
++  required double otherViewWidth,
++}) {
++  if (!windows || ratio <= 0 || otherWidth <= 0 || otherViewWidth <= 0) {
++    return 1;
++  }
++  final k = ratio * otherViewWidth / otherWidth;
++  return (k - 1).abs() < 0.05 ? 1 : k;
++}
+diff --git a/flutter/lib/desktop/pages/remote_tab_page.dart b/flutter/lib/desktop/pages/remote_tab_page.dart
+index b3e7bd8..33ac9d3 100644
+--- a/flutter/lib/desktop/pages/remote_tab_page.dart
++++ b/flutter/lib/desktop/pages/remote_tab_page.dart
+@@ -556,6 +556,8 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
+               CanvasCoords.fromCanvasModel(ffi.canvasModel),
+               CursorCoords.fromCursorModel(ffi.cursorModel),
+               displayRect);
++          // HJViewer: whose window this is, for a drag from another one (input_model.dart)
++          coords.id = ffi.id;
+           returnValue = jsonEncode(coords.toJson());
+         }
+       }
+diff --git a/flutter/lib/models/input_model.dart b/flutter/lib/models/input_model.dart
+index 6f2f26d..ffc7a8d 100644
+--- a/flutter/lib/models/input_model.dart
++++ b/flutter/lib/models/input_model.dart
+@@ -19,6 +19,7 @@ import '../../models/state_model.dart';
+ import 'input_modifier_utils.dart';
+ import 'relative_mouse_model.dart';
+ import '../common.dart';
++import '../common/hjviewer_dual_drag.dart';
+ import '../consts.dart';
+ 
+ /// Mouse button enum.
+@@ -113,9 +114,12 @@ class RemoteWindowCoords {
+   CursorCoords cursor;
+   Rect remoteRect;
+   Offset relativeOffset = Offset.zero;
++  // HJViewer: the PC that window shows
++  String id = '';
+ 
+   Map<String, dynamic> toJson() {
+     return {
++      'id': id,
+       'canvas': canvas.toJson(),
+       'cursor': cursor.toJson(),
+       'windowRect': rectToJson(windowRect),
+@@ -143,6 +147,7 @@ class RemoteWindowCoords {
+ 
+   RemoteWindowCoords.fromJson(Map<String, dynamic> json)
+       : windowRect = rectFromJson(json['windowRect']),
++        id = json['id'] ?? '',
+         canvas = CanvasCoords.fromJson(json['canvas']),
+         cursor = CursorCoords.fromJson(json['cursor']),
+         remoteRect = rectFromJson(json['remoteRect']);
+@@ -1371,6 +1376,8 @@ class InputModel {
+ 
+   void onPointHoverImage(PointerHoverEvent e) {
+     _stopFling = true;
++    // HJViewer: no button is held, and the windows may have moved since the last drag
++    if (_remoteWindowCoords.isNotEmpty) _remoteWindowCoords = [];
+     if (isViewOnly && !showMyCursor) return;
+     if (e.kind != ui.PointerDeviceKind.mouse) return;
+ 
+@@ -1676,6 +1683,8 @@ class InputModel {
+     if (_queryOtherWindowCoords) {
+       Future.delayed(Duration.zero, () async {
+         _windowRect = await fillRemoteCoordsAndGetCurFrame(_remoteWindowCoords);
++        // HJViewer: every session window answers, and another PC's takes no drag of this one
++        _remoteWindowCoords.removeWhere((c) => c.id != id);
+       });
+       _queryOtherWindowCoords = false;
+     }
+@@ -1947,7 +1956,9 @@ class InputModel {
+     final pos = handlePointerDevicePos(
+       kPointerEventKindMouse,
+       x,
+-      y,
++      // HJViewer: a drag that may go on into another session window keeps a place above this
++      // window, so that a window above can take it (hjviewer_dual_drag.dart)
++      isMove && _remoteWindowCoords.isNotEmpty ? offset.dy : y,
+       isMove,
+       type,
+       onExit: onExit,
+@@ -2036,8 +2047,19 @@ class InputModel {
+           y -= isWindows
+               ? coords.relativeOffset.dy / devicePixelRatio
+               : coords.relativeOffset.dy;
++          // HJViewer: the place counts in the other window's scaling, not in this one's
++          // (hjviewer_dual_drag.dart)
++          final k = hjvDualDragScale(
++              windows: isWindows,
++              ratio: devicePixelRatio,
++              otherWidth: coords.windowRect.width,
++              otherViewWidth: coords.canvas.size.width);
++          x *= k;
++          y *= k;
+         }
+       }
++      // HJViewer: no window took a place above this one: its top edge, as before
++      if (y < 0) y = 0;
+     }
+ 
+     y -= CanvasModel.topToEdge;
+diff --git a/flutter/test/hjviewer_dual_drag_test.dart b/flutter/test/hjviewer_dual_drag_test.dart
+new file mode 100644
+index 0000000..e1ba727
+--- /dev/null
++++ b/flutter/test/hjviewer_dual_drag_test.dart
+@@ -0,0 +1,61 @@
++import 'dart:io';
++
++import 'package:flutter_hbb/common/hjviewer_dual_drag.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++// A drag with the button held from one session window into another (hjviewer_dual_drag.dart,
++// docs/architecture.md 5-13): the place in the other window when the two screens are scaled
++// differently, and the places of input_model.dart that carry it.
++
++void main() {
++  test('a drag into the other window counts in that window\'s scaling', () {
++    double k(double ratio, double otherWidth, double otherViewWidth,
++            {bool windows = true}) =>
++        hjvDualDragScale(
++            windows: windows,
++            ratio: ratio,
++            otherWidth: otherWidth,
++            otherViewWidth: otherViewWidth);
++    // from a 150 % screen into a full screen window on a 100 % screen: the middle of that
++    // screen, 960 pixels from its left edge, comes as 640 of this window's own units
++    expect(640 * k(1.5, 1920, 1920), 960);
++    expect(k(1.25, 1920, 1920), 1.25);
++    // from 100 % into 150 % (2880 pixels wide, 1920 of its own units)
++    expect(1440 * k(1, 2880, 1920), closeTo(960, 1e-9));
++    // equal scaling keeps upstream's numbers, also beside a window with edges
++    expect(k(1.5, 2880, 1920), 1);
++    expect(k(1, 1300, 1296), 1);
++    expect(k(1.5, 1950, 1296), 1);
++    // frames in logical pixels on other systems, and nothing to divide by
++    expect(k(2, 1920, 1920, windows: false), 1);
++    expect(k(1.5, 0, 1920), 1);
++    expect(k(1.5, 1920, 0), 1);
++  });
++
++  test('the mouse path between the windows calls it', () {
++    final input = File('lib/models/input_model.dart').readAsStringSync();
++    // a place above this window is kept for a window above, and falls back to the top edge
++    expect(input,
++        contains('isMove && _remoteWindowCoords.isNotEmpty ? offset.dy : y,'));
++    expect(input, contains('if (y < 0) y = 0;'));
++    expect(input, contains('hjvDualDragScale('));
++  });
++
++  test('only the windows of the same PC take it, and only while it lasts', () {
++    // Every session window answers the one that asks, another PC's too: a drag over such a window,
++    // also where the other full screen window hides it, went to somewhere else on this PC. And the
++    // places stayed after the drag: once the window was full screen again, a part of it sent the
++    // pointer and the next click to the other monitor.
++    final input = File('lib/models/input_model.dart').readAsStringSync();
++    expect(
++        input, contains('_remoteWindowCoords.removeWhere((c) => c.id != id);'));
++    expect(input, contains("'id': id,"));
++    expect(input, contains("id = json['id'] ?? '',"));
++    expect(File('lib/desktop/pages/remote_tab_page.dart').readAsStringSync(),
++        contains('coords.id = ffi.id;'));
++    expect(
++        input,
++        contains(
++            'if (_remoteWindowCoords.isNotEmpty) _remoteWindowCoords = [];'));
++  });
++}

@@ -1,0 +1,688 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:53:22 +0900
+Subject: [PATCH 235/259] =?UTF-8?q?hjviewer:=20the=20monitor=20list=20foll?=
+ =?UTF-8?q?ows=20the=20frame,=20and=20=EC=83=88=EB=A1=9C=20=EA=B3=A0?=
+ =?UTF-8?q?=EC=B9=A8=20does=20what=20a=20switch=20to=20another=20monitor?=
+ =?UTF-8?q?=20and=20back=20did?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+What the user saw: when the app's list of monitors stayed behind the frames, only going to
+the other monitor and back put things right; the menu's 새로 고침 did not. Since the previous
+commit the picture itself is whole then, but its zoom is wrong and a tap lands beside the
+place that was touched, because both go by the list.
+
+Why: the list can stay wrong for good. handlePeerInfo (flutter/lib/models/model.dart) waits
+in the middle of the login answer; a newer list that comes in that moment is handled first
+and then overwritten by the login's older one. Or a SwitchDisplay that waited in the PC's
+queue for video comes after a newer list. 새로 고침 (sessionRefreshVideo) asks for a new
+picture only. A switch of monitors also has the PC say the monitor's place and size, and
+begins a new decoder.
+
+What changes:
+- The list follows the frame. HjvPictureWatch (flutter/lib/common/hjviewer_picture.dart, one
+  for each session window, without the bridge) compares each frame that is drawn with the
+  list. When they differ the frame is the newer one: the entry takes its size at once and the
+  core is told. For 0.7 s after the PC said a new size, a frame of another size counts as an
+  old one that was still on its way.
+- What a frame cannot tell, the monitor's place among the others, is asked from the PC 1 s
+  later, unless the PC says the size itself by then: sessionRequestNewDisplayInitMsgs (the
+  answer is the PC's place and size, and starts a new decoder), then sessionRefresh (a new
+  capture, encoder and key frame). In this order the answer leaves the PC before the key
+  frame. The app does it by itself at most once in 10 s and three times in a connection for a
+  monitor, and only for one that the window shows.
+- 새로 고침 in the session menu (phones and the desktop toolbar) asks for the same two for
+  every monitor the window shows, and first does what a switch does to the core: it gives
+  back a frame the app never gave back, and tells the core the sizes of the list once more
+  (flutter/lib/common/hjviewer_picture_session.dart).
+- When the login list is written the window tells the core the sizes of the monitors it
+  shows; before, a reconnect to the same layout told it nothing.
+
+The PC's part of both requests is as old as the fork, so older PCs answer them too.
+
+Left alone: 1.9.4's one refresh, 6 s after the first picture, and the other callers of
+sessionRefreshVideo. While the list is right nothing new is asked of the PC. No new text. As
+with a switch and back, the PC's answer goes through set_custom_resolution
+(src/ui_session_interface.rs), so 새로 고침 can make the app forget a resolution that was chosen
+in the menu more than 15 s ago: this session keeps it, the next one does not ask for it.
+HjvPictureWatch.unexpected is for the core's notice, which comes with the next commit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common/hjviewer_picture.dart      | 203 ++++++++++++++-
+ .../lib/common/hjviewer_picture_session.dart  |  36 +++
+ flutter/lib/common/widgets/toolbar.dart       |   3 +-
+ flutter/lib/models/model.dart                 |  36 ++-
+ flutter/test/hjviewer_picture_test.dart       | 233 +++++++++++++++++-
+ 5 files changed, 507 insertions(+), 4 deletions(-)
+ create mode 100644 flutter/lib/common/hjviewer_picture_session.dart
+
+diff --git a/flutter/lib/common/hjviewer_picture.dart b/flutter/lib/common/hjviewer_picture.dart
+index b44ae06..cfdfb92 100644
+--- a/flutter/lib/common/hjviewer_picture.dart
++++ b/flutter/lib/common/hjviewer_picture.dart
+@@ -3,7 +3,25 @@
+ // The list of monitors and the frames reach the app on different roads, so the list can be older or
+ // newer than the frame on the screen. Up to 1.9.4 a frame was decoded with the size in the list: a
+ // larger frame came out as stripes, a smaller one not at all, and only a switch to another monitor
+-// and back put it right. From 1.9.5 a frame is decoded with its own size.
++// and back put it right. From 1.9.5 a frame is decoded with its own size, the list follows it, and
++// what the frame cannot tell (the monitor's place among the others) is asked from the PC.
++import 'dart:async';
++
++/// After a frame whose size the list did not have: how long the PC may still say so itself.
++const kHjvHealDelayFrame = Duration(seconds: 1);
++
++/// After a list that differs from the frame on the screen: how long its own frame may take.
++const kHjvHealDelayList = Duration(seconds: 3);
++
++/// After the PC said a new size: how long a frame of another size counts as an older one that was
++/// still on its way (received, queued, decoded) when the PC spoke.
++const kHjvListLead = Duration(milliseconds: 700);
++
++/// Between two automatic cures of one display.
++const kHjvHealGap = Duration(seconds: 10);
++
++/// Automatic cures of one display in one connection.
++const kHjvHealMax = 3;
+ 
+ /// The size to decode a frame with: its own when the core tells it ([wh] is width << 32 | height,
+ /// 0 when unknown) and it fits the bytes, else the list's as before 1.9.5. The third value says
+@@ -13,3 +31,186 @@
+   if (w > 0 && h > 0 && w * h * 4 == bytes) return (w, h, true);
+   return (listW, listH, false);
+ }
++
++typedef HjvTimerFactory = Timer Function(Duration, void Function());
++
++/// Keeps the monitor list, the size the core expects and the frames on the screen in agreement,
++/// for one session window. [entry] reads the list, [shown] says whether the window shows the
++/// display, [take] writes a size into the list entry and tells it to the core, [cure] does what
++/// a switch to another monitor and back does (hjvCurePicture).
++class HjvPictureWatch {
++  HjvPictureWatch({
++    required this.entry,
++    required this.shown,
++    required this.take,
++    required this.cure,
++    HjvTimerFactory? startTimer,
++    DateTime Function()? now,
++  })  : _startTimer = startTimer ?? Timer.new,
++        _now = now ?? DateTime.now;
++
++  final (int, int)? Function(int display) entry;
++  final bool Function(int display) shown;
++  final void Function(int display, int width, int height) take;
++  final void Function(int display) cure;
++  final HjvTimerFactory _startTimer;
++  final DateTime Function() _now;
++
++  // soft rendering: the size of the newest frame that was drawn
++  final _frame = <int, (int, int)>{};
++  // a size the list took from a frame, until the PC says one
++  final _told = <int, (int, int)>{};
++  // the PC's last new size of a display, and when it said it
++  final _said = <int, (DateTime, (int, int))>{};
++  final _timers = <int, Timer>{};
++  final _cures = <int, int>{};
++  final _lastCure = <int, DateTime>{};
++
++  /// A new connection: nothing of the last one counts.
++  void connected() {
++    for (final t in _timers.values) {
++      t.cancel();
++    }
++    _timers.clear();
++    _frame.clear();
++    _told.clear();
++    _said.clear();
++    _cures.clear();
++    _lastCure.clear();
++  }
++
++  /// Soft rendering: a frame of [display], decoded with its own size, is about to be shown.
++  void drawn(int display, int width, int height) {
++    _frame[display] = (width, height);
++    differs(display, width, height);
++  }
++
++  /// The core met a frame whose size the window had not told it ([evt] is its hjv_picture event).
++  /// When the list has that size already, only the core was behind: it is told, and a frame that
++  /// was [lost] by it (texture rendering drops such a frame) is asked for again.
++  void unexpected(Map<String, dynamic> evt, {required bool lost}) {
++    final display = int.tryParse('${evt['display']}'),
++        width = int.tryParse('${evt['width']}'),
++        height = int.tryParse('${evt['height']}');
++    if (display == null || width == null || height == null) return;
++    if (!shown(display)) return;
++    if (entry(display) == (width, height)) {
++      take(display, width, height);
++      if (lost) _cure(display);
++    } else {
++      differs(display, width, height);
++    }
++  }
++
++  /// A frame of [display] has this size. If the list says another, the list follows at once (the
++  /// frame is the newer of the two) and the PC is asked for the rest a moment later, unless it
++  /// says so itself before. Only right after the PC said a new size the list stays: then the
++  /// frame is an older one that was on its way.
++  void differs(int display, int width, int height) {
++    final e = entry(display);
++    if (e == null || !shown(display)) return;
++    final said = _said[display];
++    if (said != null && said.$2 == (width, height)) {
++      // the frame the PC announced: what was armed for an older one is over
++      _told.remove(display);
++      _timers.remove(display)?.cancel();
++      if (e != said.$2) take(display, width, height);
++      return;
++    }
++    if (e == (width, height)) return;
++    if (said != null && _now().difference(said.$1) < kHjvListLead) {
++      // if the frame the PC announced never comes, the PC is asked
++      if (!_timers.containsKey(display)) _arm(display, kHjvHealDelayList);
++      return;
++    }
++    _follow(display, width, height);
++  }
++
++  void _follow(int display, int width, int height) {
++    take(display, width, height);
++    _told[display] = (width, height);
++    _arm(display, kHjvHealDelayFrame);
++  }
++
++  /// The PC's word was written into the list: the login answer ([login], older than every frame
++  /// of this connection), a new list, or a SwitchDisplay for one [display] (each may be newer
++  /// than the frame on the screen, whose own frame then follows).
++  void listWritten({int? display, bool login = false}) {
++    for (var d = display ?? 0;; d++) {
++      final e = entry(d);
++      if (e == null) break;
++      if (shown(d)) _word(d, e, login);
++      if (display != null) break;
++    }
++  }
++
++  void _word(int d, (int, int) e, bool login) {
++    // what the frames say as far as it is known; the entry is the PC's again, not ours
++    final f = _frame[d] ?? _told[d];
++    _told.remove(d);
++    if (login) {
++      // a newer word of the PC may just have been overwritten: its frame settles nothing now
++      _said.remove(d);
++      if (f != null && f != e) {
++        _follow(d, f.$1, f.$2);
++      } else {
++        // the core learns what this window expects, whatever the last connection left
++        _timers.remove(d)?.cancel();
++        take(d, e.$1, e.$2);
++      }
++      return;
++    }
++    if (_said[d]?.$2 != e) _said[d] = (_now(), e);
++    if (f == null || f == e) {
++      // the PC says what the frames say, or no frame is known: nothing is left to ask
++      _timers.remove(d)?.cancel();
++    } else if (!_timers.containsKey(d)) {
++      _arm(d, kHjvHealDelayList);
++    }
++  }
++
++  void dispose() => connected();
++
++  void _arm(int display, Duration after) {
++    _timers.remove(display)?.cancel();
++    _timers[display] = _startTimer(after, () => _fire(display));
++  }
++
++  void _fire(int display) {
++    _timers.remove(display);
++    final told = _told.remove(display);
++    final e = entry(display), f = _frame[display];
++    if (e == null || !shown(display)) return;
++    // nothing followed a frame, and the frame of the PC's size came (or no frame is known)
++    if (told == null && (f == null || e == f)) return;
++    _cure(display);
++  }
++
++  void _cure(int display) {
++    final n = _cures[display] ?? 0;
++    final last = _lastCure[display];
++    if (n >= kHjvHealMax ||
++        (last != null && _now().difference(last) < kHjvHealGap)) {
++      return;
++    }
++    _cures[display] = n + 1;
++    _lastCure[display] = _now();
++    cure(display);
++  }
++}
++
++/// What a switch to another monitor and back does, for one display and without leaving it:
++/// [askGeometry] has the PC say the monitor's place and size again (its answer also makes the core
++/// begin a new decoder), [refresh] brings a new capture, a new encoder and a key frame. The PC
++/// answers the first before the key frame of the second leaves it, so this order needs no luck.
++/// A client without the first (the web stand-in throws) still gets the refresh of 1.9.4.
++Future<void> hjvCurePicture(
++  int display, {
++  required Future<void> Function(int display) askGeometry,
++  required Future<void> Function(int display) refresh,
++}) async {
++  try {
++    await askGeometry(display);
++  } catch (_) {}
++  await refresh(display);
++}
+diff --git a/flutter/lib/common/hjviewer_picture_session.dart b/flutter/lib/common/hjviewer_picture_session.dart
+new file mode 100644
+index 0000000..b7aecbd
+--- /dev/null
++++ b/flutter/lib/common/hjviewer_picture_session.dart
+@@ -0,0 +1,36 @@
++// HJViewer: the picture watch's ties to the session (1.9.5): one display's cure, and the session
++// menu's 새로 고침. hjviewer_picture.dart holds the rules, without the bridge.
++import 'package:flutter_hbb/common.dart';
++import 'package:flutter_hbb/common/hjviewer_picture.dart';
++import 'package:flutter_hbb/consts.dart';
++import 'package:flutter_hbb/models/model.dart';
++import 'package:flutter_hbb/models/platform_model.dart';
++
++/// What a switch to another monitor and back does, for [display] of this session.
++Future<void> hjvCureDisplay(SessionID sessionId, int display) => hjvCurePicture(
++    display,
++    askGeometry: (d) =>
++        bind.sessionRequestNewDisplayInitMsgs(sessionId: sessionId, display: d),
++    refresh: (d) => bind.sessionRefresh(sessionId: sessionId, display: d));
++
++/// The session menu's 새로 고침: every display the window shows. Before the cure the core is put
++/// where a switch puts it: a frame the app never gave back is given back (the core hands out
++/// nothing new while one is out), and the core is told the size of the list once more (it drops
++/// or reports frames of another size, and a window of several monitors tells it only when the
++/// rectangle around them changes). It counts as a refresh the user asked for, as
++/// sessionRefreshVideo does (the automatic one of 1.9.4 then leaves its own out).
++Future<void> hjvCureShown(SessionID sessionId, PeerInfo pi) async {
++  pi.hjvVideoRequests++;
++  for (int d = 0; d < pi.displays.length; d++) {
++    if (pi.currentDisplay != d && pi.currentDisplay != kAllDisplayValue) {
++      continue;
++    }
++    platformFFI.nextRgba(sessionId, d);
++    await bind.sessionSetSize(
++        sessionId: sessionId,
++        display: d,
++        width: pi.displays[d].width,
++        height: pi.displays[d].height);
++    await hjvCureDisplay(sessionId, d);
++  }
++}
+diff --git a/flutter/lib/common/widgets/toolbar.dart b/flutter/lib/common/widgets/toolbar.dart
+index 87a43b4..08d4525 100644
+--- a/flutter/lib/common/widgets/toolbar.dart
++++ b/flutter/lib/common/widgets/toolbar.dart
+@@ -10,6 +10,7 @@ import 'package:flutter_hbb/common/hjviewer_account.dart';
+ import 'package:flutter_hbb/common/hjviewer_dual_ui.dart';
+ import 'package:flutter_hbb/common/hjviewer_end_lock.dart';
+ import 'package:flutter_hbb/common/hjviewer_end_lock_ui.dart';
++import 'package:flutter_hbb/common/hjviewer_picture_session.dart';
+ import 'package:flutter_hbb/common/shared_state.dart';
+ import 'package:flutter_hbb/common/widgets/dialog.dart';
+ import 'package:flutter_hbb/common/widgets/login.dart';
+@@ -582,7 +583,7 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
+   if (pi.version.isNotEmpty) {
+     v.add(TTextMenu(
+       child: Text(translate('Refresh')),
+-      onPressed: () => sessionRefreshVideo(sessionId, pi),
++      onPressed: () => hjvCureShown(sessionId, pi),
+     ));
+   }
+   // record
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index e9767dc..2a80408 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -44,6 +44,7 @@ import '../common/hjviewer_account.dart';
+ import '../common/hjviewer_dual_ui.dart';
+ import '../common/hjviewer_end_lock_ui.dart';
+ import '../common/hjviewer_picture.dart';
++import '../common/hjviewer_picture_session.dart';
+ import '../utils/image.dart' as img;
+ import '../common/widgets/dialog.dart';
+ import 'input_model.dart';
+@@ -267,6 +268,32 @@ class FfiModel with ChangeNotifier {
+     clearPermissions();
+     waitForImageTimer?.cancel();
+     timerScreenshot?.cancel();
++    hjvPicture.dispose();
++  }
++
++  // HJV: the list, the core and the frames on the screen are kept in agreement
++  // (hjviewer_picture.dart)
++  late final hjvPicture = HjvPictureWatch(
++      entry: (d) => d >= 0 && d < _pi.displays.length
++          ? (_pi.displays[d].width, _pi.displays[d].height)
++          : null,
++      shown: (d) =>
++          _pi.currentDisplay == d || _pi.currentDisplay == kAllDisplayValue,
++      take: hjvTakeSize,
++      cure: (d) => hjvCureDisplay(sessionId, d));
++
++  /// HJV: a display of this window has this size: in the list, and for the core.
++  void hjvTakeSize(int display, int width, int height) {
++    if (display < 0 || display >= _pi.displays.length) return;
++    final d = _pi.displays[display];
++    if (d.width != width || d.height != height) {
++      d.width = width;
++      d.height = height;
++      updateCurDisplay(sessionId);
++      notifyListeners();
++    }
++    bind.sessionSetSize(
++        sessionId: sessionId, display: display, width: width, height: height);
+   }
+ 
+   setConnectionType(
+@@ -845,6 +872,7 @@ class FfiModel with ChangeNotifier {
+         kInvalidResolutionValue;
+     newDisplay._scale = _pi.scaleOfDisplay(display);
+     _pi.displays[display] = newDisplay;
++    hjvPicture.listWritten(display: display);
+ 
+     if (!_pi.isSupportMultiUiSession || _pi.currentDisplay == display) {
+       updateCurDisplay(sessionId);
+@@ -1358,6 +1386,7 @@ class FfiModel with ChangeNotifier {
+ 
+   /// Handle the peer info event based on [evt].
+   handlePeerInfo(Map<String, dynamic> evt, String peerId, bool isCache) async {
++    if (!isCache) hjvPicture.connected();
+     parent.target?.chatModel.voiceCallStatus.value = VoiceCallStatus.notStarted;
+ 
+     _queryAuditGuid(peerId);
+@@ -1451,6 +1480,7 @@ class FfiModel with ChangeNotifier {
+         // now replaced to _updateCurDisplay
+         updateCurDisplay(sessionId);
+       }
++      hjvPicture.listWritten(login: !isCache);
+       // After reconnecting, restore the last selected monitor once the canvas is ready.
+       // Switching earlier can offset the view if the monitor sizes differ.
+       // New monitor windows keep their selection in currentDisplay.
+@@ -1706,6 +1736,7 @@ class FfiModel with ChangeNotifier {
+       }
+       _pi.displays.value = newDisplays;
+       _pi.displaysCount.value = _pi.displays.length;
++      hjvPicture.listWritten();
+ 
+       if (_pi.currentDisplay == kAllDisplayValue) {
+         updateCurDisplay(sessionId);
+@@ -2007,7 +2038,7 @@ class ImageModel with ChangeNotifier {
+     final pid = parent.target?.id;
+     final rect = parent.target?.ffiModel.pi.getDisplayRect(display);
+     // HJV: with the frame's own size; with the list's, as before, when the core does not say it
+-    final (width, height, _) = hjvPictureSize(
++    final (width, height, own) = hjvPictureSize(
+         platformFFI.hjvRgbaWh(sessionId, display),
+         rgba.length,
+         rect?.width.toInt() ?? 0,
+@@ -2024,6 +2055,9 @@ class ImageModel with ChangeNotifier {
+       image?.dispose();
+       return;
+     }
++    if (own && image != null) {
++      parent.target?.ffiModel.hjvPicture.drawn(display, width, height);
++    }
+     await update(image);
+   }
+ 
+diff --git a/flutter/test/hjviewer_picture_test.dart b/flutter/test/hjviewer_picture_test.dart
+index 3d5557c..5828e30 100644
+--- a/flutter/test/hjviewer_picture_test.dart
++++ b/flutter/test/hjviewer_picture_test.dart
+@@ -1,7 +1,67 @@
++import 'dart:async';
++
+ import 'package:flutter_hbb/common/hjviewer_picture.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ 
+-// A remote picture is drawn with the size of its own frame (1.9.5). Without the bridge.
++// A remote picture is drawn with the size of its own frame, the monitor list follows it and the PC
++// is asked for the rest (1.9.5). Without the bridge: the list, the timers and the clock are here.
++
++class _FakeTimer implements Timer {
++  _FakeTimer(this.after, this.callback);
++  final Duration after;
++  final void Function() callback;
++  bool active = true;
++
++  @override
++  void cancel() => active = false;
++  @override
++  bool get isActive => active;
++  @override
++  int get tick => 0;
++}
++
++/// One session window: its monitor list, what the core was told, and the cures it asked for.
++class _Window {
++  final list = <int, (int, int)>{};
++  final core = <int, (int, int)>{};
++  final follows = <String>[];
++  final cures = <int>[];
++  final timers = <_FakeTimer>[];
++  int? only;
++  var clock = DateTime(2026, 12, 22, 12);
++  late final watch = HjvPictureWatch(
++    entry: (d) => list[d],
++    shown: (d) => only == null || only == d,
++    take: (d, w, h) {
++      if (list[d] != (w, h)) follows.add('$d:${w}x$h');
++      list[d] = (w, h);
++      core[d] = (w, h);
++    },
++    cure: cures.add,
++    startTimer: (after, callback) {
++      final t = _FakeTimer(after, callback);
++      timers.add(t);
++      return t;
++    },
++    now: () => clock,
++  );
++
++  /// Lets [time] pass and fires the timers that are due.
++  void pass(Duration time) {
++    clock = clock.add(time);
++    for (final t in timers.toList()) {
++      if (t.active && t.after <= time) {
++        t.active = false;
++        t.callback();
++      }
++    }
++  }
++
++  /// The core's notice of a frame whose size it was not told.
++  void notice(int d, int w, int h, {required bool lost}) => watch.unexpected(
++      {'name': 'hjv_picture', 'display': '$d', 'width': '$w', 'height': '$h'},
++      lost: lost);
++}
+ 
+ void main() {
+   test('a frame is decoded with its own size, else with the list\'s as before',
+@@ -14,4 +74,175 @@ void main() {
+     expect(hjvPictureSize((100 << 32) | 50, 128 * 50 * 4, 100, 50),
+         (100, 50, false));
+   });
++
++  test('a login list that overwrote a newer one gives way to the frame', () {
++    // the report: the frame is 2560x1440, the list says 1920x1080 and stays so (S4)
++    final w = _Window();
++    w.watch.connected();
++    w.watch.drawn(0, 2560, 1440); // the first frame, before the list is written
++    w.list[0] = (2560, 1440); // the new list, during the login's await
++    w.watch.listWritten();
++    w.list[0] = (1920, 1080);
++    w.watch.listWritten(login: true);
++    expect(w.list[0], (2560, 1440));
++    expect(w.core[0], (2560, 1440));
++    w.watch.drawn(0, 2560, 1440); // the picture goes on
++    expect(w.cures, isEmpty);
++    w.pass(kHjvHealDelayFrame);
++    expect(w.cures, [0]); // the PC is asked once for the monitor's place
++    w.list[0] = (2560, 1440); // its answer
++    w.watch.listWritten(display: 0);
++    w.watch.drawn(0, 2560, 1440);
++    w.pass(const Duration(seconds: 30));
++    expect(w.cures, [0]);
++    expect(w.follows, ['0:2560x1440']);
++  });
++
++  test(
++      'a login list tells the core its sizes, of the monitor on the screen only',
++      () {
++    final w = _Window()..only = 1;
++    w.list[0] = (2560, 1440);
++    w.list[1] = (1920, 1080);
++    w.watch.connected();
++    w.watch.listWritten(login: true);
++    expect(w.core.length, 1);
++    expect(w.core[1], (1920, 1080));
++    // a monitor the window does not show is neither followed nor cured
++    w.watch.drawn(0, 1280, 720);
++    w.pass(kHjvHealDelayList);
++    expect(w.list[0], (2560, 1440));
++    expect(w.cures, isEmpty);
++  });
++
++  test('the PC is not asked when it says the new size itself', () {
++    // the monitor changed between the login list and the first frame (W1)
++    final w = _Window()..list[0] = (1920, 1080);
++    w.watch.drawn(0, 2560, 1440);
++    expect(w.list[0], (2560, 1440));
++    w.watch.listWritten(); // 0.3 s later the PC's new list says the same
++    w.pass(kHjvHealDelayFrame);
++    expect(w.cures, isEmpty);
++  });
++
++  test('a list older than the frames is cured, a change of resolution is not',
++      () {
++    // an older SwitchDisplay arrives after the frames of the newer size (S7)
++    var w = _Window()..list[0] = (2560, 1440);
++    w.watch.drawn(0, 2560, 1440);
++    w.list[0] = (1920, 1080);
++    w.watch.listWritten(display: 0);
++    expect(w.list[0],
++        (1920, 1080)); // it may be a new resolution: its frame gets its time
++    w.pass(kHjvHealDelayFrame);
++    expect(w.cures, isEmpty);
++    w.pass(kHjvHealDelayList);
++    expect(w.cures, [0]);
++
++    // the same with a moving picture: after a moment the frames win, and the PC is asked
++    w = _Window()..list[0] = (2560, 1440);
++    w.watch.drawn(0, 2560, 1440);
++    w.list[0] = (1920, 1080);
++    w.watch.listWritten(display: 0);
++    w.pass(kHjvListLead);
++    w.watch.drawn(0, 2560, 1440);
++    expect(w.list[0], (2560, 1440));
++    w.pass(kHjvHealDelayFrame);
++    expect(w.cures, [0]);
++
++    // an ordinary change: the frame of the new size follows its SwitchDisplay, and a frame of
++    // the old size that was still on its way does not turn the list back
++    w = _Window()..list[0] = (2560, 1440);
++    w.watch.drawn(0, 2560, 1440);
++    w.list[0] = (1920, 1080);
++    w.watch.listWritten(display: 0);
++    w.watch.drawn(0, 2560, 1440);
++    expect(w.list[0], (1920, 1080));
++    w.watch.drawn(0, 1920, 1080);
++    w.pass(kHjvHealDelayList);
++    expect(w.cures, isEmpty);
++    expect(w.follows, isEmpty);
++
++    // old frames that go on for longer than that turn the list back for a moment, but the
++    // frame of the size the PC said ends it without a cure
++    w = _Window()..list[0] = (2560, 1440);
++    w.watch.drawn(0, 2560, 1440);
++    w.list[0] = (1920, 1080);
++    w.watch.listWritten(display: 0);
++    w.pass(const Duration(milliseconds: 900));
++    w.watch.drawn(0, 2560, 1440);
++    expect(w.list[0], (2560, 1440));
++    w.watch.drawn(0, 1920, 1080);
++    expect(w.list[0], (1920, 1080));
++    w.pass(kHjvHealDelayList);
++    expect(w.cures, isEmpty);
++  });
++
++  test(
++      'a window that draws by texture: the core is told, a lost frame is asked for again',
++      () {
++    // the list is right and the core is behind (all monitors in one window, or a busy app):
++    // the frame was dropped
++    var w = _Window()..list[0] = (1600, 900);
++    w.notice(0, 1600, 900, lost: true);
++    expect(w.core[0], (1600, 900));
++    expect(w.cures, [0]);
++    // soft rendering drew that frame: the core is told, nothing is asked
++    w = _Window()..list[0] = (1600, 900);
++    w.notice(0, 1600, 900, lost: false);
++    expect(w.core[0], (1600, 900));
++    expect(w.cures, isEmpty);
++    // the list is the older one: it follows the frame, and the PC is asked
++    w = _Window()..list[0] = (1920, 1080);
++    w.notice(0, 2560, 1440, lost: true);
++    expect(w.list[0], (2560, 1440));
++    w.pass(kHjvHealDelayFrame);
++    expect(w.cures, [0]);
++    // a change of resolution: an old frame that the core meets after the PC's word does not
++    // turn the list back, although this window never says which frames it drew
++    w = _Window()..list[0] = (1920, 1080);
++    w.list[0] = (1600, 900);
++    w.watch.listWritten(display: 0);
++    w.notice(0, 1920, 1080, lost: true);
++    expect(w.list[0], (1600, 900));
++    w.pass(kHjvHealDelayList);
++    expect(w.cures, isEmpty);
++    expect(w.follows, isEmpty);
++  });
++
++  test('automatic cures are few: not within 10 s, three a connection', () {
++    final w = _Window();
++    void wrongAgain() {
++      w.list[0] = (1920, 1080); // a PC that keeps saying the old size
++      w.watch.drawn(0, 2560, 1440);
++      w.pass(kHjvHealDelayFrame);
++    }
++
++    wrongAgain();
++    wrongAgain();
++    expect(w.cures.length, 1);
++    for (var i = 0; i < 5; i++) {
++      w.pass(kHjvHealGap);
++      wrongAgain();
++    }
++    expect(w.cures.length, 3);
++    expect(w.list[0], (2560, 1440)); // the picture still follows its frames
++    w.watch.connected();
++    wrongAgain();
++    expect(w.cures.length, 4);
++  });
++
++  test('the cure asks for the geometry before the new picture', () async {
++    final order = <String>[];
++    await hjvCurePicture(1,
++        askGeometry: (d) async => order.add('geometry $d'),
++        refresh: (d) async => order.add('picture $d'));
++    expect(order, ['geometry 1', 'picture 1']);
++    // a client without the request still refreshes, as 1.9.4 did
++    order.clear();
++    await hjvCurePicture(0,
++        askGeometry: (d) async => throw UnimplementedError(),
++        refresh: (d) async => order.add('picture $d'));
++    expect(order, ['picture 0']);
++  });
+ }

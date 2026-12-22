@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 20:52:27 +0900
+Subject: [PATCH 248/259] hjviewer: a second tap on the iPhone's keyboard
+ button no longer sends the keyboard up and down
+
+The two focus workarounds for hardware keyboards ran while the hidden field
+had the focus and chased the keyboard; on iOS 27 every later key was lost.
+They leave a focused field alone now. Nor does the notice that the keyboard
+is up cancel the timer that builds the field any more: that left no field to
+type into.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart | 22 ++++++++++++++--------
+ 1 file changed, 14 insertions(+), 8 deletions(-)
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index 04c4950..d3131b3 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -369,10 +369,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+       if (isIOS) {
+         _iosKeyboardWorkaroundTimer?.cancel();
+         _iosKeyboardWorkaroundTimer = Timer(Duration(milliseconds: 100), () {
+-          if (!mounted) return;
++          // Not when the field was opened again meanwhile: taking its focus
++          // hides the keyboard, which lands here again, for ever.
++          if (!mounted || _mobileFocusNode.hasFocus) return;
+           _physicalFocusNode.unfocus();
+           _iosKeyboardWorkaroundTimer = Timer(Duration(milliseconds: 50), () {
+-            if (!mounted) return;
++            if (!mounted || _mobileFocusNode.hasFocus) return;
+             _physicalFocusNode.requestFocus();
+           });
+         });
+@@ -380,12 +382,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     } else {
+       _iosKeyboardWorkaroundTimer?.cancel();
+       _iosKeyboardWorkaroundTimer = null;
+-      _timer?.cancel();
+-      _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
+-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+-            overlays: SystemUiOverlay.values);
+-        _mobileFocusNode.requestFocus();
+-      });
++      // iOS, while _openKeyboardUnlocked is still building the field: its
++      // own timer asks for the focus, and cancelling it here left no field.
++      if (!isIOS || _showEdit) {
++        _timer?.cancel();
++        _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
++          SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
++              overlays: SystemUiOverlay.values);
++          _mobileFocusNode.requestFocus();
++        });
++      }
+     }
+     // update for Scaffold
+     setState(() {});

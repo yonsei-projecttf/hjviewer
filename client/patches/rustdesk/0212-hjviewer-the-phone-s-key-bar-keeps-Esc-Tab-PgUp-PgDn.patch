@@ -1,0 +1,270 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 16:28:25 +0900
+Subject: [PATCH 212/259] hjviewer: the phone's key bar keeps Esc, Tab, PgUp,
+ PgDn and the arrows in sight
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+On a phone or tablet that controls a Windows PC, the rows of the key bar that
+are always there held Win, 한/영, 한자 and Fn, which are hardly used. Esc, Tab,
+PgUp, PgDn and the four arrows stood under "...", spread over three rows. The bar
+opened with all of its rows, 254 px high at a width of 390, and closing "..." to
+see more of the PC took those keys away.
+
+KeyHelpTools.build (flutter/lib/mobile/pages/remote_page.dart) shows the lists
+`modifiers` and `keys` always and `more` only while "..." is on; the keys were
+in those lists.
+
+What changes:
+- Esc, Tab, PgUp, PgDn and the arrows come after Ctrl, Alt and Shift. The arrows
+  are one Wrap inside the bar's, so that the four stay on one line at every
+  width.
+- The bar starts with "..." closed: two rows, 104 px at a width of 390. One tap
+  on "..." shows the other keys, Backspace, Del, Home, End and Ctrl+C, V, S among
+  them.
+- Fn, Win, 한/영 and 한자 lead the part under "...". On a Mac Cmd, its main
+  modifier, stays up after Shift.
+- Fn swaps the keys under "..." for F1 to F12 and back. It used to close "...",
+  which now holds it. "..." closes its part whatever that shows, and opens on
+  the keys.
+- Win that is on while it is not among the keys in sight ("..." closed, or F1 to
+  F12 shown) stands after the bar's toggles until it goes off.
+- The breaks in `more` and `fn` become one, before the part under "..."; the
+  leading one and the shortcuts row's stay. A merge must keep all three.
+
+The bar's height with a Windows PC: at 351 to 481 px (a phone held upright) it
+is the same two rows as before with "..." closed and lower than before with it
+open. With more keys always in sight the closed bar is one row higher up to
+350 px and at 482 to 672 px (a small phone held sideways).
+
+Left alone: what each key sends, the one-shot and the kept modifiers, the pin,
+the shortcuts row, the hidden text field.
+
+Test: test/hjviewer_phone_test.dart reads the lists from the page's source, as
+it reads the settings page (the bar needs the bridge and a session): the eight
+keys are always shown and in order, Win, 한/영, 한자 and Fn are under "...", Fn
+only turns itself on and off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart | 96 +++++++++++------------
+ flutter/test/hjviewer_phone_test.dart     | 35 +++++++++
+ 2 files changed, 82 insertions(+), 49 deletions(-)
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index 53bfa17..ba45079 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -1210,7 +1210,7 @@ class KeyHelpTools extends StatefulWidget {
+ }
+ 
+ class _KeyHelpToolsState extends State<KeyHelpTools> {
+-  var _more = true;
++  var _more = false;
+   var _fn = false;
+   var _pin = false;
+   var _shortcuts = false;
+@@ -1323,33 +1323,52 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
+       return Offstage();
+     }
+     final size = MediaQuery.of(context).size;
++    final space = size.width > 320 ? 6.0 : 2.0;
+ 
+     final pi = gFFI.ffiModel.pi;
+     final isMac = pi.platform == kPeerPlatformMacOS;
+     final isWin = pi.platform == kPeerPlatformWindows;
+     final isLinux = pi.platform == kPeerPlatformLinux;
++    // HJViewer 1.9.5: Esc, Tab, PgUp, PgDn and the arrows are up beside Ctrl, Alt and Shift;
++    // Win, 한/영, 한자 and Fn are under "..." (Cmd, a Mac's main modifier, stays up).
++    final command =
++        modifier(isMac ? ' Cmd ' : ' Win ', 'command', inputModel.command);
+     final modifiers = <Widget>[
+       modifier('Ctrl ', 'ctrl', inputModel.ctrl),
+       modifier(' Alt ', 'alt', inputModel.alt),
+       modifier('Shift', 'shift', inputModel.shift),
+-      modifier(isMac ? ' Cmd ' : ' Win ', 'command', inputModel.command),
+-      // The Korean IME switches on these keys; Hangul typed on this keyboard
+-      // does not need them, a hardware keyboard or Hanja conversion does.
+-      if (isWin) wrap('한/영', () => inputModel.inputKey('VK_HANGUL')),
+-      if (isWin) wrap('한자', () => inputModel.inputKey('VK_HANJA')),
++      if (isMac) command,
++      wrap('Esc', () {
++        inputModel.inputKey('VK_ESCAPE');
++      }),
++      wrap('Tab', () {
++        inputModel.inputKey('VK_TAB');
++      }),
++      wrap('PgUp', () {
++        inputModel.inputKey('VK_PRIOR');
++      }),
++      wrap('PgDn', () {
++        inputModel.inputKey('VK_NEXT');
++      }),
++      // one piece, so that the four stay on one line at every width
++      Wrap(spacing: space, children: [
++        wrap('', () {
++          inputModel.inputKey('VK_LEFT');
++        }, icon: Icons.keyboard_arrow_left),
++        wrap('', () {
++          inputModel.inputKey('VK_UP');
++        }, icon: Icons.keyboard_arrow_up),
++        wrap('', () {
++          inputModel.inputKey('VK_DOWN');
++        }, icon: Icons.keyboard_arrow_down),
++        wrap('', () {
++          inputModel.inputKey('VK_RIGHT');
++        }, icon: Icons.keyboard_arrow_right),
++      ]),
+     ];
++    // the first key under "...": F1 to F12 take the place of the keys after it
++    final fnKey = wrap(' Fn ', () => setState(() => _fn = !_fn), active: _fn);
+     final keys = <Widget>[
+-      wrap(
+-          ' Fn ',
+-          () => setState(
+-                () {
+-                  _fn = !_fn;
+-                  if (_fn) {
+-                    _more = false;
+-                  }
+-                },
+-              ),
+-          active: _fn),
+       wrap(
+           '',
+           () => setState(
+@@ -1387,9 +1406,7 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
+         wrap('Ctrl+Alt+Del',
+             () => bind.sessionCtrlAltDel(sessionId: gFFI.sessionId)),
+     ];
+-    final fn = <Widget>[
+-      SizedBox(width: 9999),
+-    ];
++    final fn = <Widget>[];
+     for (var i = 1; i <= 12; ++i) {
+       final name = 'F$i';
+       fn.add(wrap(name, () {
+@@ -1397,13 +1414,11 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
+       }));
+     }
+     final more = <Widget>[
+-      SizedBox(width: 9999),
+-      wrap('Esc', () {
+-        inputModel.inputKey('VK_ESCAPE');
+-      }),
+-      wrap('Tab', () {
+-        inputModel.inputKey('VK_TAB');
+-      }),
++      if (!isMac) command,
++      // The Korean IME switches on these keys; Hangul typed on this keyboard
++      // does not need them, a hardware keyboard or Hanja conversion does.
++      if (isWin) wrap('한/영', () => inputModel.inputKey('VK_HANGUL')),
++      if (isWin) wrap('한자', () => inputModel.inputKey('VK_HANJA')),
+       wrap('Home', () {
+         inputModel.inputKey('VK_HOME');
+       }),
+@@ -1424,12 +1439,6 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
+         inputModel.inputKey('VK_BACK');
+         widget.afterBackspace?.call();
+       }, icon: Icons.backspace_outlined, label: hjvLabels.backspace),
+-      wrap('PgUp', () {
+-        inputModel.inputKey('VK_PRIOR');
+-      }),
+-      wrap('PgDn', () {
+-        inputModel.inputKey('VK_NEXT');
+-      }),
+       // to-do: support PrtScr on Mac
+       if (isWin || isLinux)
+         wrap('PrtScr', () {
+@@ -1452,19 +1461,6 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
+       wrap('Enter', () {
+         inputModel.inputKey('VK_ENTER');
+       }),
+-      SizedBox(width: 9999),
+-      wrap('', () {
+-        inputModel.inputKey('VK_LEFT');
+-      }, icon: Icons.keyboard_arrow_left),
+-      wrap('', () {
+-        inputModel.inputKey('VK_UP');
+-      }, icon: Icons.keyboard_arrow_up),
+-      wrap('', () {
+-        inputModel.inputKey('VK_DOWN');
+-      }, icon: Icons.keyboard_arrow_down),
+-      wrap('', () {
+-        inputModel.inputKey('VK_RIGHT');
+-      }, icon: Icons.keyboard_arrow_right),
+       wrap(isMac ? 'Cmd+C' : 'Ctrl+C', () {
+         sendPrompt(isMac, 'VK_C');
+       }),
+@@ -1475,7 +1471,6 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
+         sendPrompt(isMac, 'VK_S');
+       }),
+     ];
+-    final space = size.width > 320 ? 6.0 : 2.0;
+     // 500 ms is long enough for this widget to be built!
+     Future.delayed(Duration(milliseconds: 500), () {
+       _updateRect();
+@@ -1500,9 +1495,12 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
+           children: <Widget>[SizedBox(width: 9999)] +
+               modifiers +
+               keys +
++              // Win that is on stays in sight while it is not among the keys shown
++              (!isMac && inputModel.command && (!_more || _fn)
++                  ? [command]
++                  : []) +
+               (_shortcuts ? shortcuts : []) +
+-              (_fn ? fn : []) +
+-              (_more ? more : []),
++              (_more ? [SizedBox(width: 9999), fnKey] + (_fn ? fn : more) : []),
+         ));
+   }
+ }
+diff --git a/flutter/test/hjviewer_phone_test.dart b/flutter/test/hjviewer_phone_test.dart
+index 2e70780..c31615e 100644
+--- a/flutter/test/hjviewer_phone_test.dart
++++ b/flutter/test/hjviewer_phone_test.dart
+@@ -169,6 +169,41 @@ void main() {
+     }
+   });
+ 
++  test(
++      'the key bar keeps Esc, Tab, PgUp, PgDn and the arrows up, and Win, 한/영, '
++      '한자 and Fn under "..." (1.9.5)', () {
++    final page = File('lib/mobile/pages/remote_page.dart').readAsStringSync();
++    final up = page.substring(page.indexOf('final modifiers = <Widget>['),
++        page.indexOf('final keys = <Widget>['));
++    final toggles = page.substring(page.indexOf('final keys = <Widget>['),
++        page.indexOf('final shortcuts = <Widget>['));
++    final under = page.substring(page.indexOf('final more = <Widget>['),
++        page.indexOf('// 500 ms is long enough'));
++    // beside Ctrl, Alt and Shift, the arrows in the order they had
++    const raised = [
++      'VK_ESCAPE', 'VK_TAB', 'VK_PRIOR', 'VK_NEXT', //
++      'VK_LEFT', 'VK_UP', 'VK_DOWN', 'VK_RIGHT'
++    ];
++    final at = [for (final k in raised) up.indexOf("inputKey('$k')")];
++    expect(at, everyElement(greaterThan(0)), reason: 'all of them are up');
++    expect(at, orderedEquals([...at]..sort()));
++    for (final k in raised) {
++      expect(under, isNot(contains("inputKey('$k')")), reason: k);
++    }
++    // under "...": Win (Cmd stays up on a Mac), 한/영, 한자, and Fn before them
++    expect(up, contains('if (isMac) command'));
++    expect(under, contains('if (!isMac) command'));
++    for (final k in ['VK_HANGUL', 'VK_HANJA']) {
++      expect(up, isNot(contains(k)));
++      expect(under, contains(k));
++    }
++    expect(toggles, isNot(contains("' Fn '")));
++    expect(
++        page, contains('[SizedBox(width: 9999), fnKey] + (_fn ? fn : more)'));
++    // Fn no longer closes "...", which holds it
++    expect(page, contains("() => setState(() => _fn = !_fn), active: _fn)"));
++  });
++
+   testWidgets('a back press goes to the top dialog alone, its onBack first',
+       (tester) async {
+     var routePops = 0;

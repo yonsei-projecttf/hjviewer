@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 02:42:56 +0900
+Subject: [PATCH 256/259] =?UTF-8?q?hjviewer:=20review=20fixes=20for=20?=
+ =?UTF-8?q?=EC=83=88=EB=A1=9C=20=EA=B3=A0=EC=B9=A8,=20which=20leaves=20an?=
+ =?UTF-8?q?=20unchanged=20session=20page=20alone?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+What the user would have seen in the 1.9.5 Windows app: 새로 고침 on a page that had been scrolled
+with its scroll bars, or at its edges, showed the top left corner again, while a click still
+landed where the page had been before. An open dialog and the chat window closed.
+
+Why: 새로 고침 now asks the PC for the monitor's place and size too, and handleSwitchDisplay
+(flutter/lib/models/model.dart) wrote the PC's answer into the list whatever it said. The
+desktop's session page stands in an Obx that reads the list, so it was built anew, at its corner;
+the scroll position that the mouse is counted with is read again only when the size of the view
+changes. A switch of monitors has always done the same.
+
+What changes: handleSwitchDisplay writes the entry only when the PC says something new. And
+hjvTakeSize, which changes an entry in place when the list follows a frame, says that the list
+has changed: a window with all monitors is drawn from the list, and so far only the PC's answer a
+second later redrew it.
+
+Beyond 새로 고침: in the desktop app a switch of monitors now leaves dialogs and the chat window
+open, and the page stays where it was scrolled to, for the picture and for the mouse alike.
+
+Left alone: the list that the PC sends when a monitor changes (handleSyncPeerInfo), and the
+picture watch, which is told of every answer as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/models/model.dart                 | 10 +++-
+ .../test/hjviewer_switch_display_test.dart    | 49 +++++++++++++++++++
+ 2 files changed, 58 insertions(+), 1 deletion(-)
+ create mode 100644 flutter/test/hjviewer_switch_display_test.dart
+
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index dee0771..c01fa85 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -289,6 +289,7 @@ class FfiModel with ChangeNotifier {
+     if (d.width != width || d.height != height) {
+       d.width = width;
+       d.height = height;
++      _pi.displays.refresh();
+       updateCurDisplay(sessionId);
+       notifyListeners();
+     }
+@@ -875,7 +876,14 @@ class FfiModel with ChangeNotifier {
+             evt['original_height'] ?? kInvalidResolutionValue.toString()) ??
+         kInvalidResolutionValue;
+     newDisplay._scale = _pi.scaleOfDisplay(display);
+-    _pi.displays[display] = newDisplay;
++    // HJV: a write builds the desktop's session page anew (its dialogs and its chat window close,
++    // it goes back to its corner), and the answer to a refresh mostly says what is there already
++    final old = _pi.displays[display];
++    if (newDisplay != old ||
++        newDisplay.originalWidth != old.originalWidth ||
++        newDisplay.originalHeight != old.originalHeight) {
++      _pi.displays[display] = newDisplay;
++    }
+     hjvPicture.listWritten(display: display);
+ 
+     if (!_pi.isSupportMultiUiSession || _pi.currentDisplay == display) {
+diff --git a/flutter/test/hjviewer_switch_display_test.dart b/flutter/test/hjviewer_switch_display_test.dart
+new file mode 100644
+index 0000000..4f95e0f
+--- /dev/null
++++ b/flutter/test/hjviewer_switch_display_test.dart
+@@ -0,0 +1,49 @@
++import 'package:flutter_hbb/consts.dart';
++import 'package:flutter_hbb/models/model.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:uuid/uuid.dart';
++
++class _FFI extends Fake implements FFI {
++  @override
++  final sessionId = const Uuid().v4obj();
++  @override
++  late final ffiModel = FfiModel(WeakReference(this));
++}
++
++void main() {
++  test(
++      'a refresh leaves the desktop session page alone when the PC says nothing new',
++      () {
++    final ffi = _FFI();
++    // a window that shows all monitors: its list alone is at work, not the core
++    final pi = ffi.ffiModel.pi
++      ..isSupportMultiUiSession = true
++      ..currentDisplay = kAllDisplayValue;
++    pi.displays.addAll([Display(), Display()]);
++    // the page stands in an Obx that reads the list: it is built anew each time the list says so,
++    // and then its dialogs and its chat window are gone
++    var built = 0;
++    pi.displays.listen((_) => built++);
++    void pcSays(int width, int originalWidth) =>
++        ffi.ffiModel.handleSwitchDisplay({
++          'display': '1',
++          'x': '1920',
++          'y': '0',
++          'width': '$width',
++          'height': '1080',
++          'cursor_embedded': '0',
++          'original_width': '$originalWidth',
++          'original_height': '1080',
++        }, ffi.sessionId, 'pc');
++
++    pcSays(1920, 1920);
++    expect(built, 1);
++    pcSays(1920, 1920);
++    expect(built, 1);
++    pcSays(1280, 1920);
++    expect(built, 2);
++    pcSays(1280, 1280);
++    expect(built, 3);
++    expect(pi.displays[1].width, 1280);
++  });
++}

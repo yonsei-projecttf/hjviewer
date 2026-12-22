@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ysfaculty <haejin.cho@yonsei.ac.kr>
 Date: Wed, 11 Nov 2026 23:20:42 +0900
-Subject: [PATCH 192/194] hjviewer: review fixes for the log of a refused
+Subject: [PATCH 192/259] hjviewer: review fixes for the log of a refused
  Windows pipe, which names its holder
 
 What the owner saw: when a pipe was refused (another account squatting the

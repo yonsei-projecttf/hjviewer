@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:38:28 +0900
+Subject: [PATCH 196/259] hjviewer: the elevated helper of a portable PC lifts
+ the keys it holds
+
+A portable copy with granted rights presses keys in its elevated helper, which keeps its own
+record of what is down. Nothing told the helper to lift them: after a dropped session Ctrl,
+Shift or Alt stayed down until somebody pressed that key on the PC. The release of held keys
+now also goes to the helper (DataPortableService::ReleaseKeys), and the helper lifts what is
+left when it ends.
+
+Backported from rustdesk/rustdesk 79c881d0db380133a22896ecb86e536f6f335ee7 (fix(input): release keys held through the Windows portable service (#17694)), by rustdesk.
+Upstream's diff unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/ipc.rs                     |  1 +
+ src/server/input_service.rs    |  4 +++-
+ src/server/portable_service.rs | 10 ++++++++++
+ 3 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/src/ipc.rs b/src/ipc.rs
+index 67f3c4f..1e06b96 100644
+--- a/src/ipc.rs
++++ b/src/ipc.rs
+@@ -312,6 +312,7 @@ pub enum DataPortableService {
+     RequestStart,
+     WillClose,
+     CmShowElevation(bool),
++    ReleaseKeys(bool),
+ }
+ 
+ #[cfg(feature = "flutter")]
+diff --git a/src/server/input_service.rs b/src/server/input_service.rs
+index fa7d145..08fadd1 100644
+--- a/src/server/input_service.rs
++++ b/src/server/input_service.rs
+@@ -1017,7 +1017,9 @@ fn release_record_key(record_key: KeysDown) {
+     func();
+ }
+ 
+-fn fix_key_down_timeout(force: bool) {
++pub(crate) fn fix_key_down_timeout(force: bool) {
++    #[cfg(windows)]
++    crate::portable_service::client::release_keys(force);
+     let key_down = KEYS_DOWN.lock().unwrap();
+     if key_down.is_empty() {
+         return;
+diff --git a/src/server/portable_service.rs b/src/server/portable_service.rs
+index 0b2601e..8ad8a7d 100644
+--- a/src/server/portable_service.rs
++++ b/src/server/portable_service.rs
+@@ -509,6 +509,7 @@ pub mod server {
+             log::info!("thread joined");
+         }
+         FORCE_EXIT_ARMED.store(false, Ordering::SeqCst);
++        crate::input_service::fix_key_down_timeout_at_exit();
+ 
+         crate::input_service::try_stop_record_cursor_pos();
+         if let Some(handle) = record_pos_handle {
+@@ -796,6 +797,9 @@ pub mod server {
+                                             crate::input_service::handle_key_(&evt);
+                                         }
+                                     }
++                                    ReleaseKeys(force) => {
++                                        crate::input_service::fix_key_down_timeout(force);
++                                    }
+                                     _ => {}
+                                 },
+                                 _ => {}
+@@ -1576,6 +1580,12 @@ pub mod client {
+     pub fn running() -> bool {
+         RUNNING.lock().unwrap().clone()
+     }
++
++    pub fn release_keys(force: bool) {
++        if running() {
++            ipc_send(Data::DataPortableService(DataPortableService::ReleaseKeys(force))).ok();
++        }
++    }
+ }
+ 
+ #[repr(C)]

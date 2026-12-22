@@ -1,0 +1,223 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 04:59:06 +0900
+Subject: [PATCH 259/259] hjviewer: a second window opened while the connection
+ starts anew comes to its monitor
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+What the user could see with 모니터 2개로 보기 remembered for a PC: when the connection was lost and
+came back just as the second window opened, 0.05 to 0.2 s after the first picture, that window
+stayed black, and the PC sent only monitor 1. 새로 고침 in it did not help, the two-monitor
+button off and on again did.
+
+Why: the new window hears the login of the new connection itself, and handlePeerInfo
+(flutter/lib/models/model.dart) notes the window's monitor in pendingMonitorRestore, the way back
+to it. Then comes the copy of the login that the first window hands to a window it opens
+(isCache), which has no monitor of before to go back to, and the note was cleared. The session's
+capture stood at monitor 1, and nobody asked for the other one. The lines are 1.9.4's; there no
+window opened by itself right after the first picture.
+
+What changes: such a copy leaves the note as it is, and the timer that acts on it starts again.
+
+Tried in the local lab: the connection started anew 0.05, 0.1, 0.2 and 0.3 s after the first
+picture, both windows right each time; before, 4 of 5 tries up to 0.2 s left the second one
+black. A plain session with two windows, refreshed and swapped, is as before. The test plays the
+two logins and fails without the change. Not tried on Windows.
+
+Left alone: the window's own login, and a connection with one window, which never gets a copy.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/models/model.dart                 |   4 +-
+ flutter/test/hjviewer_second_window_test.dart | 164 ++++++++++++++++++
+ 2 files changed, 167 insertions(+), 1 deletion(-)
+ create mode 100644 flutter/test/hjviewer_second_window_test.dart
+
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index 75123ed..101f894 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -1510,7 +1510,9 @@ class FfiModel with ChangeNotifier {
+               ((last == kAllDisplayValue && _pi.displays.isNotEmpty) ||
+                   (last >= 0 && last < _pi.displays.length)))
+           ? last
+-          : null;
++          // HJViewer: the copy of another window's login, when it comes after this window's own
++          // one, leaves the way back to this window's monitor
++          : (isCache ? pendingMonitorRestore : null);
+       // Fallback if the first image event never reaches this tab (multi-UI).
+       _pendingRestoreTimer?.cancel();
+       if (pendingMonitorRestore != null) {
+diff --git a/flutter/test/hjviewer_second_window_test.dart b/flutter/test/hjviewer_second_window_test.dart
+new file mode 100644
+index 0000000..7e1fafc
+--- /dev/null
++++ b/flutter/test/hjviewer_second_window_test.dart
+@@ -0,0 +1,164 @@
++import 'dart:convert';
++import 'dart:typed_data';
++
++import 'package:flutter/material.dart';
++import 'package:flutter_hbb/common.dart';
++import 'package:flutter_hbb/generated_bridge.dart';
++import 'package:flutter_hbb/models/platform_model.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++class _Binding extends Fake implements RustdeskImpl {
++  final asked = <List<int>>[];
++
++  @override
++  Future<void> sessionSwitchDisplay(
++      {required bool isDesktop,
++      required SessionID sessionId,
++      required Int32List value,
++      dynamic hint}) async {
++    asked.add(value.toList());
++  }
++
++  @override
++  String translate(
++          {required String name, required String locale, dynamic hint}) =>
++      '';
++
++  @override
++  String mainGetLocalOption({required String key, dynamic hint}) => '';
++
++  @override
++  bool mainIsOptionFixed({required String key, dynamic hint}) => false;
++
++  @override
++  String mainGetOptionSync({required String key, dynamic hint}) => '';
++
++  @override
++  bool isDisableAb({dynamic hint}) => false;
++
++  @override
++  bool isDisableAccount({dynamic hint}) => false;
++
++  @override
++  bool isDisableGroupPanel({dynamic hint}) => false;
++
++  @override
++  String getLocalFlutterOption({required String k, dynamic hint}) => '';
++
++  @override
++  String sessionGetAuditServerSync(
++          {required SessionID sessionId, required String typ, dynamic hint}) =>
++      '';
++
++  @override
++  Future<void> mainLoadRecentPeers({dynamic hint}) async {}
++
++  @override
++  bool isSupportMultiUiSession({required String version, dynamic hint}) => true;
++
++  @override
++  Future<String?> sessionGetOption(
++          {required SessionID sessionId,
++          required String arg,
++          dynamic hint}) async =>
++      null;
++
++  @override
++  Future<String?> sessionGetViewStyle(
++          {required SessionID sessionId, dynamic hint}) async =>
++      null;
++
++  @override
++  Future<void> sessionSetSize(
++      {required SessionID sessionId,
++      required int display,
++      required int width,
++      required int height,
++      dynamic hint}) async {}
++
++  @override
++  String? sessionGetUseAllMyDisplaysForTheRemoteSession(
++          {required SessionID sessionId, dynamic hint}) =>
++      null;
++
++  @override
++  bool sessionGetToggleOptionSync(
++          {required SessionID sessionId, required String arg, dynamic hint}) =>
++      false;
++
++  @override
++  int versionToNumber({required String v, dynamic hint}) => 0;
++
++  @override
++  String mainGetInputSource({dynamic hint}) => '';
++
++  @override
++  Future<String?> sessionGetKeyboardMode(
++          {required SessionID sessionId, dynamic hint}) async =>
++      null;
++
++  @override
++  bool sessionIsKeyboardModeSupported(
++          {required SessionID sessionId, required String mode, dynamic hint}) =>
++      false;
++
++  // this window and the one that opened it
++  @override
++  int peerGetSessionsCount(
++          {required String id, required int connType, dynamic hint}) =>
++      2;
++}
++
++void main() {
++  final binding = _Binding();
++  setUpAll(() async {
++    isTest = true;
++    platformFFI.setBindingForTesting(binding);
++    await initGlobalFFI();
++  });
++
++  testWidgets(
++      'a second window opened while the connection starts anew comes to its monitor',
++      (tester) async {
++    await tester.pumpWidget(MaterialApp(
++      navigatorKey: globalKey,
++      home: const Scaffold(),
++    ));
++    final login = {
++      'version': '1.9.5',
++      'username': '',
++      'hostname': 'PC',
++      'platform': 'Windows',
++      'sas_enabled': 'false',
++      'current_display': '0',
++      'displays': jsonEncode([
++        for (final x in [0, 1920])
++          {
++            'x': x,
++            'y': 0,
++            'width': 1920,
++            'height': 1080,
++            'cursor_embedded': 0,
++            'original_width': 1920,
++            'original_height': 1080,
++            'scale': 1.0
++          }
++      ]),
++      'features': '{}',
++      'resolutions': '[]',
++      'platform_additions': '',
++    };
++    final model = gFFI.ffiModel;
++    // it was opened for monitor 2 (FFI.start)
++    model.pi.currentDisplay = 1;
++    // the new connection's login, then the first window's copy of a login
++    await model.handlePeerInfo(login, 'pc', false);
++    await model.handlePeerInfo(login, 'pc', true);
++    expect(binding.asked, isEmpty);
++    // no picture comes by itself: the PC sends its main monitor alone
++    await tester.pump(const Duration(seconds: 2));
++    expect(binding.asked, [
++      [1]
++    ]);
++  });
++}

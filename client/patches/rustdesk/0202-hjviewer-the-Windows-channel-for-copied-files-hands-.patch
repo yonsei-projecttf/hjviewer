@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:04:15 +0900
+Subject: [PATCH 202/259] hjviewer: the Windows channel for copied files hands
+ out files only
+
+The file clipboard channel is opened for files only, but the function that answers a format
+data request opened the clipboard for any format: the other side could ask for text,
+pictures or anything else on the clipboard at any time in the session, also where files were
+allowed and the text clipboard was not. While the channel is for files only, a request for
+another format than the file list is refused now.
+
+Backported from rustdesk/rustdesk d9081d5b532659b08d74620d6289dd3bdf7c1d88 (fix(clipboard): honor file-only mode on Windows (#17463)), by fufesou.
+Upstream's diff unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ libs/clipboard/src/windows/wf_cliprdr.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/libs/clipboard/src/windows/wf_cliprdr.c b/libs/clipboard/src/windows/wf_cliprdr.c
+index 1e3bcbb..d646557 100644
+--- a/libs/clipboard/src/windows/wf_cliprdr.c
++++ b/libs/clipboard/src/windows/wf_cliprdr.c
+@@ -3303,6 +3303,7 @@ wf_cliprdr_server_format_data_request(CliprdrClientContext *context,
+ 	char *globlemem = NULL;
+ 	HANDLE hClipdata = NULL;
+ 	UINT32 requestedFormatId;
++	UINT32 fileDescriptorFormatId;
+ 	CLIPRDR_FORMAT_DATA_RESPONSE response;
+ 	wfClipboard *clipboard;
+ 
+@@ -3320,8 +3321,14 @@ wf_cliprdr_server_format_data_request(CliprdrClientContext *context,
+ 	}
+ 
+ 	requestedFormatId = formatDataRequest->requestedFormatId;
++	fileDescriptorFormatId = RegisterClipboardFormat(CFSTR_FILEDESCRIPTORW);
++	if (!requestedFormatId || (!context->EnableOthers && requestedFormatId != fileDescriptorFormatId))
++	{
++		rc = ERROR_ACCESS_DENIED;
++		goto exit;
++	}
+ 
+-	if (requestedFormatId == RegisterClipboardFormat(CFSTR_FILEDESCRIPTORW))
++	if (requestedFormatId == fileDescriptorFormatId)
+ 	{
+ 		size_t len;
+ 		size_t i;

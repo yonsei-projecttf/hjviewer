@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: hjviewer <haejin.cho@yonsei.ac.kr>
 Date: Mon, 19 Oct 2026 22:21:23 +0900
-Subject: [PATCH 075/194] hjviewer: review fixes, words lane
+Subject: [PATCH 075/259] hjviewer: review fixes, words lane
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -101,7 +101,7 @@ index f1e7e3d..0cbb565 100644
    if (!_accountBuild) return [];
    final user = gFFI.userModel;
 diff --git a/flutter/lib/common/hjviewer_account_texts.dart b/flutter/lib/common/hjviewer_account_texts.dart
-index 9f3ea87..e15b2b6 100644
+index 9f3ea87..e15b2b69 100644
 --- a/flutter/lib/common/hjviewer_account_texts.dart
 +++ b/flutter/lib/common/hjviewer_account_texts.dart
 @@ -119,7 +119,7 @@ class HjvTexts {

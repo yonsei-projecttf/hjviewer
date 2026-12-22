@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:04:16 +0900
+Subject: [PATCH 205/259] hjviewer: the phone's file bar stays above the
+ system's buttons
+
+Android 15 and later draw the app behind the system's navigation bar. The bar at the bottom
+of the phone's file page ("paste here", cancel, stop of a running transfer) was 64 high
+whatever lay over it: with the three-button navigation the icons of its buttons were covered
+completely. It now adds the view's bottom inset to its height and padding (the Scaffold hides
+that inset from its bottom sheet), keeps clear of the side insets, and no longer appends one
+more cancel button to its list at every rebuild.
+
+Same fault as rustdesk/rustdesk 26f17dff053f64ca9ec178bb44cea6c4f3626154 (fix(mobile): keep file manager bottom sheet above system navigation bar (#17393)), by Xzar-x.
+Against upstream: own small form, as their diff is written over a page that differs from
+ours; file_manager_bottom_sheet_test.dart is ours (two tests).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ .../lib/mobile/pages/file_manager_page.dart   | 18 ++++--
+ .../test/file_manager_bottom_sheet_test.dart  | 61 +++++++++++++++++++
+ 2 files changed, 73 insertions(+), 6 deletions(-)
+ create mode 100644 flutter/test/file_manager_bottom_sheet_test.dart
+
+diff --git a/flutter/lib/mobile/pages/file_manager_page.dart b/flutter/lib/mobile/pages/file_manager_page.dart
+index 1e70590..bd0c59d 100644
+--- a/flutter/lib/mobile/pages/file_manager_page.dart
++++ b/flutter/lib/mobile/pages/file_manager_page.dart
+@@ -1022,8 +1022,14 @@ class BottomSheetBody extends StatelessWidget {
+       backgroundColor: Colors.transparent,
+       elevation: 0,
+       builder: (BuildContext context) {
++        // Android 15 and iOS draw the app behind the system's bottom bar, and the Scaffold takes
++        // that inset away from its bottom sheet, so it is read from the view (upstream #17393)
++        final sides = MediaQuery.of(context).padding;
++        final view = View.of(context);
++        final bottom = view.padding.bottom / view.devicePixelRatio;
+         return Container(
+-            height: 64,
++            height: 64 + bottom,
++            padding: EdgeInsets.fromLTRB(sides.left, 0, sides.right, bottom),
+             alignment: Alignment.centerLeft,
+             decoration: BoxDecoration(
+                 color: p.card,
+@@ -1066,13 +1072,13 @@ class BottomSheetBody extends StatelessWidget {
+                           ],
+                         ),
+                       ),
+-                      Row(children: () {
+-                        _actions.add(IconButton(
++                      Row(children: [
++                        ..._actions,
++                        IconButton(
+                           icon: Icon(Icons.cancel_outlined),
+                           onPressed: onCanceled,
+-                        ));
+-                        return _actions;
+-                      }())
++                        ),
++                      ])
+                     ],
+                   ),
+                 )));
+diff --git a/flutter/test/file_manager_bottom_sheet_test.dart b/flutter/test/file_manager_bottom_sheet_test.dart
+new file mode 100644
+index 0000000..f69fa63
+--- /dev/null
++++ b/flutter/test/file_manager_bottom_sheet_test.dart
+@@ -0,0 +1,61 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_hbb/mobile/pages/file_manager_page.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++void main() {
++  Widget bar({VoidCallback? onCanceled}) => MaterialApp(
++        home: Scaffold(
++          bottomSheet: BottomSheetBody(
++            leading: const Icon(Icons.input),
++            title: 'Paste here?',
++            text: '3 items',
++            onCanceled: onCanceled,
++            actions: [
++              IconButton(
++                  icon: const Icon(Icons.compare_arrows), onPressed: () {}),
++              IconButton(icon: const Icon(Icons.paste), onPressed: () {}),
++            ],
++          ),
++        ),
++      );
++
++  testWidgets('the file bar stays above the system bar at the bottom',
++      (tester) async {
++    tester.view.physicalSize = const Size(360, 800);
++    tester.view.devicePixelRatio = 1.0;
++    tester.view.padding = const FakeViewPadding(bottom: 48);
++    tester.view.viewPadding = const FakeViewPadding(bottom: 48);
++    addTearDown(tester.view.reset);
++    var canceled = false;
++    await tester.pumpWidget(bar(onCanceled: () => canceled = true));
++    expect(tester.getSize(find.byType(BottomSheetBody)).height, 112);
++    for (final icon in const [
++      Icons.compare_arrows,
++      Icons.paste,
++      Icons.cancel_outlined
++    ]) {
++      expect(tester.getBottomRight(find.byIcon(icon)).dy,
++          lessThanOrEqualTo(752.0));
++    }
++    await tester.tap(find.byIcon(Icons.cancel_outlined));
++    expect(canceled, isTrue);
++
++    // turned: the three buttons are at the right side now
++    tester.view.physicalSize = const Size(800, 360);
++    tester.view.padding = const FakeViewPadding(right: 48);
++    tester.view.viewPadding = const FakeViewPadding(right: 48);
++    await tester.pump();
++    expect(tester.getSize(find.byType(BottomSheetBody)).height, 64);
++    expect(tester.getBottomRight(find.byIcon(Icons.cancel_outlined)).dx,
++        lessThanOrEqualTo(752.0));
++  });
++
++  testWidgets('without a system bar the file bar keeps its height',
++      (tester) async {
++    tester.view.physicalSize = const Size(360, 800);
++    tester.view.devicePixelRatio = 1.0;
++    addTearDown(tester.view.reset);
++    await tester.pumpWidget(bar());
++    expect(tester.getSize(find.byType(BottomSheetBody)).height, 64);
++  });
++}

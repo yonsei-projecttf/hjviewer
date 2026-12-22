@@ -1,0 +1,251 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:27:02 +0900
+Subject: [PATCH 240/259] hjviewer: the newest frame is kept while the app
+ still draws the one before it
+
+What the user saw: the last change on the PC's screen, a letter just typed for example, now and
+then did not come to the phone until something else changed there.
+
+Why: the core hands the app one frame at a time. A frame that was decoded while the app still
+drew the one before it was dropped (on_rgba_soft_render in src/flutter.rs), and the PC sends a
+frame only when its screen changes. When the dropped frame was the last of a movement, the app
+stayed one picture behind.
+
+What changes: the core keeps the newest of those frames beside the one that the app holds
+(Waiting in src/hjviewer_picture.rs). When the app gives its frame back (session_next_rgba), the
+one that waited is its next, unless the window has gone to another monitor meanwhile. The
+buffers go round between the decoder, the waiting place and the app; no pixels are copied.
+
+What it costs: one more buffer (width x height x 4 bytes) for a monitor whose frames came faster
+than the app drew them, until the app gives back a frame of a monitor it has left, or until the
+session ends. And an app that is slower than the frames draws one after the other, without the
+short wait for the next one to arrive.
+
+Left alone: a session with two or more windows, where windows on one monitor read the same
+buffer; texture rendering, the default of the Windows app; and the handler's own next_rgba,
+which session_switch_display calls while it holds the lock of the windows.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/flutter.rs             |  5 +--
+ src/flutter/hjv_picture.rs | 71 ++++++++++++++++++++++++++++++++++++--
+ src/hjviewer_picture.rs    | 63 +++++++++++++++++++++++++++++++--
+ 3 files changed, 133 insertions(+), 6 deletions(-)
+
+diff --git a/src/flutter.rs b/src/flutter.rs
+index 3903c47..9d1f75c 100644
+--- a/src/flutter.rs
++++ b/src/flutter.rs
+@@ -1182,10 +1182,11 @@ impl FlutterHandler {
+     fn on_rgba_soft_render(&self, display: usize, rgba: &mut scrap::ImageRgb) {
+         // If the current rgba is not fetched by flutter, i.e., is valid.
+         // We give up sending a new event to flutter.
++        let hjv_keep = hjv_picture::keeps_newest(self);
+         let mut rgba_write_lock = self.display_rgbas.write().unwrap();
+         if let Some(rgba_data) = rgba_write_lock.get_mut(&display) {
+             if rgba_data.valid {
+-                hjv_picture::waits(display, rgba_data);
++                hjv_picture::waits(hjv_keep, display, rgba_data, rgba);
+                 return;
+             } else {
+                 rgba_data.valid = true;
+@@ -1742,7 +1743,7 @@ pub extern "C" fn hjv_session_rgba_wh(session_uuid_str: *const char, display: us
+ 
+ pub fn session_next_rgba(session_id: SessionID, display: usize) {
+     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
+-        return s.ui_handler.next_rgba(display);
++        return hjv_picture::given_back(&s.ui_handler, display);
+     }
+ }
+ 
+diff --git a/src/flutter/hjv_picture.rs b/src/flutter/hjv_picture.rs
+index 083608d..29f03aa 100644
+--- a/src/flutter/hjv_picture.rs
++++ b/src/flutter/hjv_picture.rs
+@@ -1,6 +1,6 @@
+ //! HJViewer: what src/hjviewer_picture.rs needs of the Flutter handler's private parts (1.9.5).
+ use super::{EventToUI, FlutterHandler, RgbaData, SessionHandler};
+-use crate::hjviewer_picture;
++use crate::{hjviewer_picture, ui_session_interface::InvokeUiSession};
+ use hbb_common::log;
+ use std::time::{Duration, Instant};
+ 
+@@ -49,6 +49,7 @@ pub(super) fn size_check(handler: &FlutterHandler, display: usize, rgba: &scrap:
+ pub(super) fn took(held: &mut RgbaData, rgba: &scrap::ImageRgb) {
+     (held.hjv.w, held.hjv.h) = (rgba.w, rgba.h);
+     held.hjv.since = Some(Instant::now());
++    held.hjv.next.clear();
+ }
+ 
+ pub(super) fn rgba_wh(handler: &FlutterHandler, display: usize) -> u64 {
+@@ -62,8 +63,16 @@ pub(super) fn rgba_wh(handler: &FlutterHandler, display: usize) -> u64 {
+         .map_or(0, |d| hjviewer_picture::pack_wh(d.hjv.w, d.hjv.h))
+ }
+ 
++/// Whether the newest frame is kept while the app reads the one before: with one window only. Two
++/// windows on one display read the same buffer, and the first to give it back must not make it
++/// change under the other. Read before display_rgbas is locked: session_switch_display locks the
++/// handlers first and then the frames.
++pub(super) fn keeps_newest(handler: &FlutterHandler) -> bool {
++    handler.session_handlers.read().unwrap().len() == 1
++}
++
+ /// The app still reads the frame before this one.
+-pub(super) fn waits(display: usize, held: &RgbaData) {
++pub(super) fn waits(keep: bool, display: usize, held: &mut RgbaData, rgba: &mut scrap::ImageRgb) {
+     if let Some(since) = held.hjv.since {
+         if since.elapsed() > Duration::from_secs(5) {
+             hbb_common::throttled_log!(
+@@ -75,6 +84,64 @@ pub(super) fn waits(display: usize, held: &RgbaData) {
+             );
+         }
+     }
++    if keep {
++        held.hjv.next.put(&mut rgba.raw, rgba.w, rgba.h);
++    }
++}
++
++/// Whether a window shows the display: one that has set no display yet takes every frame, as
++/// before 1.9.5. A frame of a monitor the window has left must not come after the first frame of
++/// the monitor it went to (session_switch_display sets the window's displays at the tap).
++pub(super) fn shows(h: &SessionHandler, display: usize) -> bool {
++    h.displays.is_empty() || h.displays.contains(&display)
++}
++
++/// The app gave its frame back (session_next_rgba): one that waited is next, announced as
++/// on_rgba_soft_render announces a frame. The handlers are read before the frames are locked.
++pub(super) fn given_back(handler: &FlutterHandler, display: usize) {
++    let shown = handler
++        .session_handlers
++        .read()
++        .unwrap()
++        .values()
++        .any(|h| shows(h, display));
++    let mut next = false;
++    if let Some(d) = handler.display_rgbas.write().unwrap().get_mut(&display) {
++        d.valid = false;
++        if !shown {
++            d.hjv.next.free();
++        } else if let Some((w, h)) = d.hjv.next.take(&mut d.data) {
++            (d.hjv.w, d.hjv.h) = (w, h);
++            d.hjv.since = Some(Instant::now());
++            d.valid = true;
++            next = true;
++        }
++    }
++    if !next {
++        return;
++    }
++    let mut is_sent = false;
++    let is_multi_sessions = handler.is_multi_ui_session();
++    for h in handler.session_handlers.read().unwrap().values() {
++        if h.displays.len() > 1 {
++            continue;
++        }
++        if is_multi_sessions && !h.displays.contains(&display) {
++            continue;
++        }
++        if !shows(h, display) {
++            continue;
++        }
++        if let Some(stream) = &h.event_stream {
++            stream.add(EventToUI::Rgba(display));
++            is_sent = true;
++        }
++    }
++    if !is_sent {
++        if let Some(d) = handler.display_rgbas.write().unwrap().get_mut(&display) {
++            d.valid = false;
++        }
++    }
+ }
+ 
+ /// The app's window sets the size it expects of a display (session_set_size): the log keeps each
+diff --git a/src/hjviewer_picture.rs b/src/hjviewer_picture.rs
+index f566edd..af3b86a 100644
+--- a/src/hjviewer_picture.rs
++++ b/src/hjviewer_picture.rs
+@@ -18,13 +18,51 @@ pub fn pack_wh(w: usize, h: usize) -> u64 {
+     (w as u64) << 32 | h as u64
+ }
+ 
+-/// What the app holds of one display: the size of the frame in RgbaData.data, and since when the
+-/// app has it.
++/// The newest frame that came while the app still read the one before it.
++#[derive(Default, Clone)]
++pub struct Waiting {
++    buf: Vec<u8>,
++    w: usize,
++    h: usize,
++    full: bool,
++}
++
++impl Waiting {
++    /// Takes the frame in `raw`; `raw` gets the buffer of the frame it replaces, for the decoder.
++    pub fn put(&mut self, raw: &mut Vec<u8>, w: usize, h: usize) {
++        std::mem::swap(raw, &mut self.buf);
++        (self.w, self.h, self.full) = (w, h, true);
++    }
++
++    /// Moves the waiting frame into `data` (whose old buffer is kept for the next one).
++    pub fn take(&mut self, data: &mut Vec<u8>) -> Option<(usize, usize)> {
++        if !self.full {
++            return None;
++        }
++        std::mem::swap(data, &mut self.buf);
++        self.full = false;
++        Some((self.w, self.h))
++    }
++
++    /// A newer frame goes to the app directly: the one that waits is older.
++    pub fn clear(&mut self) {
++        self.full = false;
++    }
++
++    /// No window shows the display any more: its spare buffer goes back to the system.
++    pub fn free(&mut self) {
++        *self = Self::default();
++    }
++}
++
++/// What the app holds of one display: the size of the frame in RgbaData.data, since when the app
++/// has it, and the frame that waits behind it.
+ #[derive(Default, Clone)]
+ pub struct Held {
+     pub w: usize,
+     pub h: usize,
+     pub since: Option<Instant>,
++    pub next: Waiting,
+ }
+ 
+ /// A decoder that has decoded nothing yet (new, or begun anew by a SwitchDisplay) can only begin
+@@ -192,6 +230,27 @@ mod tests {
+         assert_eq!(pack_wh(0, 1440), 0);
+     }
+ 
++    #[test]
++    fn hjv_picture_newest_frame_waits_and_is_shown() {
++        let mut held = Held::default();
++        let mut data = vec![1u8; 4]; // the frame the app reads
++        let mut raw = vec![2u8; 8]; // a newer frame from the decoder
++        held.next.put(&mut raw, 2, 1);
++        assert!(raw.is_empty()); // the decoder gets the buffer of the frame that was replaced
++        let mut raw = vec![3u8; 16]; // a still newer one replaces it
++        held.next.put(&mut raw, 2, 2);
++        assert_eq!(raw, vec![2u8; 8]);
++        assert_eq!(held.next.take(&mut data), Some((2, 2)));
++        assert_eq!(data, vec![3u8; 16]);
++        assert_eq!(held.next.take(&mut data), None);
++        held.next.put(&mut raw, 2, 1);
++        held.next.clear();
++        assert_eq!(held.next.take(&mut data), None);
++        held.next.put(&mut raw, 2, 1);
++        held.next.free();
++        assert_eq!(held.next.take(&mut data), None);
++    }
++
+     #[test]
+     fn hjv_picture_fresh_decoder_waits_for_a_key_frame() {
+         let discard = RwLock::new(false);

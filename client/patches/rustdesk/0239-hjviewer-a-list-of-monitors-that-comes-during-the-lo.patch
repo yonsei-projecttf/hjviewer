@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:23:21 +0900
+Subject: [PATCH 239/259] hjviewer: a list of monitors that comes during the
+ login is not overwritten by the login's
+
+What the user could see: when a monitor of the PC changed its size right after the login, the
+app could keep the size from the login for good. Since the commits before this one the picture
+is whole then and the list follows it, but the PC has to be asked once more.
+
+Why: handlePeerInfo (flutter/lib/models/model.dart) waits for an option of the session in the
+middle of the login answer (sessionGetOption for the touch mode, when the device has no choice
+of its own yet). A new list that comes in that moment is handled at once (handleSyncPeerInfo),
+and then the rest of handlePeerInfo wrote the login's older one over it.
+
+What changes: after the wait handlePeerInfo reads the list from cachedPeerData, where the login
+answer was put before the wait and where handleSyncPeerInfo puts a newer one. The picture watch
+is told that the list is the login's only when it is: a frame that differs from the login's
+list is the newer of the two, one that differs from a newer list may be an old one.
+
+Left alone: when no list comes during the wait, the same list is written as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/models/model.dart | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index 0d71040..deed6ba 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -1474,7 +1474,9 @@ class FfiModel with ChangeNotifier {
+     } else if (connType == ConnType.defaultConn ||
+         connType == ConnType.viewCamera) {
+       List<Display> newDisplays = [];
+-      List<dynamic> displays = json.decode(evt['displays']);
++      // HJV: a newer list may have come during the await above (handleSyncPeerInfo)
++      List<dynamic> displays =
++          json.decode(cachedPeerData.peerInfo['displays'] ?? evt['displays']);
+       for (int i = 0; i < displays.length; ++i) {
+         newDisplays.add(evtToDisplay(displays[i]));
+       }
+@@ -1484,7 +1486,9 @@ class FfiModel with ChangeNotifier {
+         // now replaced to _updateCurDisplay
+         updateCurDisplay(sessionId);
+       }
+-      hjvPicture.listWritten(login: !isCache);
++      hjvPicture.listWritten(
++          login: !isCache &&
++              cachedPeerData.peerInfo['displays'] == evt['displays']);
+       // After reconnecting, restore the last selected monitor once the canvas is ready.
+       // Switching earlier can offset the view if the monitor sizes differ.
+       // New monitor windows keep their selection in currentDisplay.

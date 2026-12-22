@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 02:40:45 +0900
+Subject: [PATCH 254/259] hjviewer: review fixes for the picture after a lost
+ link
+
+What the user could see: the phone showed the PC's second monitor, the network went away, and the
+second monitor was gone when the app connected again. When the app was busy at that moment the
+page stayed dark, although the PC had sent its picture, until something changed on the PC's
+screen.
+
+Why: since a phone's session holds one monitor, the core tells the window only of frames of the
+monitor that the window shows (shows in src/flutter/hjv_picture.rs). After a reconnect that is
+still the one from before, until the app handles the login answer and sets a size. The PC begins
+with its main monitor, so a first frame that is decoded before the app gets there belonged to no
+window and was dropped (on_rgba_soft_render in src/flutter.rs). A still screen sends no second
+one, and the phone's own refresh waits for a first picture (hjviewer_video_refresh.dart).
+
+What changes: with the login answer (set_peer_info) a phone's window forgets its monitor, so it
+takes every frame until the app sets one, as at its first connection.
+
+Left alone: desktop windows, which can hold several monitors. And when the second monitor is
+still there the app goes back to it as before: session_switch_display sets it again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/flutter.rs             | 1 +
+ src/flutter/hjv_picture.rs | 9 +++++++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/src/flutter.rs b/src/flutter.rs
+index d66a080..3e6081a 100644
+--- a/src/flutter.rs
++++ b/src/flutter.rs
+@@ -905,6 +905,7 @@ impl InvokeUiSession for FlutterHandler {
+             .values_mut()
+             .for_each(|h| {
+                 h.renderer.is_support_multi_ui_session = is_support_multi_ui_session;
++                hjv_picture::logged_in(h);
+             });
+         self.push_event(
+             "peer_info",
+diff --git a/src/flutter/hjv_picture.rs b/src/flutter/hjv_picture.rs
+index 7978b36..c29e754 100644
+--- a/src/flutter/hjv_picture.rs
++++ b/src/flutter/hjv_picture.rs
+@@ -96,6 +96,15 @@ pub(super) fn shows(h: &SessionHandler, display: usize) -> bool {
+     h.displays.is_empty() || h.displays.contains(&display)
+ }
+ 
++/// The login answer of a connection. A phone's window may still have the monitor of the connection
++/// before, and the PC begins with its own choice: until the app sets a display, the window takes
++/// every frame, as at its first connection. A still screen sends only one.
++pub(super) fn logged_in(h: &mut SessionHandler) {
++    if cfg!(any(target_os = "android", target_os = "ios")) {
++        h.displays.clear();
++    }
++}
++
+ /// The app gave its frame back (session_next_rgba): one that waited is next, announced as
+ /// on_rgba_soft_render announces a frame. The handlers are read before the frames are locked.
+ pub(super) fn given_back(handler: &FlutterHandler, display: usize) {

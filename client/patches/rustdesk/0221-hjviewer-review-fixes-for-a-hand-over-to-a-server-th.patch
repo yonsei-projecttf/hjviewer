@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:18:53 +0900
+Subject: [PATCH 221/259] hjviewer: review fixes for a hand-over to a server
+ that does not answer
+
+What could happen: on an installed Windows PC that nobody logs in on, a
+person types a support code into HJViewer in a Windows session that the
+service does not serve (a remote desktop session it does not follow). The
+code went to hjv-api, which takes a code once only, and the PC still took no
+connection.
+
+Why: before the exchange src/hjviewer_access/guest.rs this_pc asks
+server_there (src/hjviewer_idle/win.rs), and that took a pipe that opens for
+a server that is there. The main pipe opens in every session; the server
+looks at the session after that and drops the connection (src/ipc.rs
+start_with_listener, src/ipc/auth.rs authorize_windows_main_ipc_connection),
+so the ticket the code was spent for never reached it. A login there went
+without the warning of write_service_options (src/hjviewer_account/api.rs).
+The same line let a pipe through whose server was just ending.
+
+What changes: only an answer to the window's report counts. Without one the
+service is asked, as it is when there is no pipe. It refuses that session
+too, so the screen shows its network error at once and the code is kept; a
+server that was ending is waited for, about 10 s.
+
+Left alone: a window that hosts by itself and a server that counts nothing
+answer the report too ({"left":-1}), so nothing changes on a bound PC, with
+a stopped service or for an app that is not installed.
+
+Windows only code: type-checked for x86_64-pc-windows-msvc, not run there.
+win.rs was run on Linux with processes and sockets in the place of the
+service, its server and the pipes: with a server that drops the connection
+server_there said true before and now says false at once; with one that
+answers, and with one that had ended, it says true as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/hjviewer_idle/win.rs | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/src/hjviewer_idle/win.rs b/src/hjviewer_idle/win.rs
+index f98023f..966378e 100644
+--- a/src/hjviewer_idle/win.rs
++++ b/src/hjviewer_idle/win.rs
+@@ -381,7 +381,7 @@ pub(crate) fn window_says(word: &str) {
+ 
+ /// Before something goes to the server over the main pipe (a login's request in
+ /// hjviewer_account's write_service_options, a ticket in hjviewer_access's this_pc, a command
+-/// of core_main.rs): whether the server is there, after waking a sleeping service and waiting
++/// of core_main.rs): whether the server answers, after waking a sleeping service and waiting
+ /// REACH at most for its server. True at once where no service of this HJViewer can sleep.
+ pub(crate) fn server_there() -> bool {
+     if !installed_here() {
+@@ -397,9 +397,11 @@ async fn reach() -> bool {
+     let mut looks = 0u32;
+     loop {
+         if let Ok(mut pipe) = ipc::connect(1000, "").await {
+-            // what comes next is use: the five minutes start over
+-            report(&mut pipe, true, false).await;
+-            return true;
++            // what comes next is use: the five minutes start over. Only an answer counts, as the
++            // pipe also opens in a Windows session whose words the server does not take
++            if report(&mut pipe, true, false).await.is_some() {
++                return true;
++            }
+         }
+         // again every couple of seconds: a service about to sleep answers "awake" once more
+         if looks % 8 == 0 {

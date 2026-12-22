@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:03:17 +0900
+Subject: [PATCH 227/259] hjviewer: a reconnect of a session with several
+ windows starts one connection and keeps it
+
+After a cut, a session shown in two windows could come back with two connections to the PC. One
+of them no window could reach any more: the PC went on capturing and sending its screen to it
+until the viewer app ended, also after every window was closed.
+
+reconnect() (src/ui_session_interface.rs) refuses to start while a connection is in the making,
+but only when the session keeps its thread handle, and session_start_ (src/flutter.rs) did not
+keep the one of a session's first connection. At the first reconnect of a session shown in two
+windows both windows could start a connection. The second one took over the session's channel,
+and nothing could close the first one any more. session_start_ now keeps the handle. Not for a
+port forward, whose round state never leaves "connecting": its reconnect would do nothing.
+
+Each window also has a retry timer of its own. Reconnect pressed in one window brought the
+session back for every window, and the retry still waiting in another window cut it once
+more. A login now stops the waiting retry of its window (handlePeerInfo in
+flutter/lib/models/model.dart).
+
+On Windows every connection to one PC shares one file clipboard receiver and reads only
+after waiting for it (src/client/io_loop.rs), so a second connection waits for ever while a
+window's commands can go to it.
+
+From the second reconnect of a session on nothing changes: reconnect() keeps its own handle.
+
+Same fault as https://github.com/rustdesk/rustdesk/pull/16958 (closed unmerged, 2026-11-11), by savemetenminutes.
+Against the pull request: none of its code. Its first half lets reconnect() count a round
+that has started; ours stores the first connection's thread handle, which reconnect() already
+asks for. Its second half (an old round closes itself) is not taken.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/models/model.dart                |  4 +++
+ flutter/test/hjviewer_first_thread_test.dart | 35 ++++++++++++++++++++
+ src/flutter.rs                               | 10 +++++-
+ 3 files changed, 48 insertions(+), 1 deletion(-)
+ create mode 100644 flutter/test/hjviewer_first_thread_test.dart
+
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index d37ba80..4c18f50 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -1467,6 +1467,10 @@ class FfiModel with ChangeNotifier {
+             () => parent.target?._applyPendingMonitorRestore());
+       }
+       if (displays.isNotEmpty) {
++        // HJViewer: the session is back, maybe by another window of it: a retry that still
++        // waited here would cut it again
++        _timer?.cancel();
++        _timer = null;
+         _reconnects = 1;
+         _offlineReconnectStartTime = null;
+         resetRestartReconnectState();
+diff --git a/flutter/test/hjviewer_first_thread_test.dart b/flutter/test/hjviewer_first_thread_test.dart
+new file mode 100644
+index 0000000..f6538b3
+--- /dev/null
++++ b/flutter/test/hjviewer_first_thread_test.dart
+@@ -0,0 +1,35 @@
++import 'dart:io';
++
++import 'package:flutter_test/flutter_test.dart';
++
++// A session with several windows after a cut (docs/architecture.md 5-13): the first connection
++// keeps its thread, so that reconnect() sees a connection in the making, and a session that is
++// back stops the retries that still waited in its windows. Both read the source: neither place
++// can run without the bridge.
++
++void main() {
++  String src(String path) => File(path).readAsStringSync();
++
++  test('the first connection keeps its thread, so that reconnect() sees it',
++      () {
++    // Without it the first reconnect of a session with two windows started two connections, and
++    // the first one stayed on the PC after every window was closed (docs/architecture.md 5-13).
++    final rust = src('../src/flutter.rs');
++    final start = rust.indexOf('pub fn session_start_(');
++    expect(start >= 0, isTrue);
++    final body = rust.substring(start, rust.indexOf('\n}\n', start));
++    expect(body, contains('*thread.lock().unwrap() = Some(handle);'));
++    expect(body, contains('is_port_forward()'));
++  });
++
++  test('a session that is back stops the retry that still waited', () {
++    // Each window of a session has a retry timer of its own. [다시 연결] in one window brought
++    // the session back for all of them, and the timer of another window cut it once more.
++    final model = src('lib/models/model.dart');
++    expect(
++        RegExp(r'_timer\?\.cancel\(\);\s+_timer = null;\s+_reconnects = 1;\s+'
++                r'_offlineReconnectStartTime = null;\s+resetRestartReconnectState\(\);')
++            .hasMatch(model),
++        isTrue);
++  });
++}
+diff --git a/src/flutter.rs b/src/flutter.rs
+index 35fa8cc..270cd6d 100644
+--- a/src/flutter.rs
++++ b/src/flutter.rs
+@@ -1393,10 +1393,18 @@ pub fn session_start_(
+                 session.use_texture_render.load(Ordering::Relaxed)
+             );
+             let session = (*session).clone();
+-            std::thread::spawn(move || {
++            // HJViewer: reconnect() checks for a connection in the making only when this handle
++            // is kept. Without it the first reconnect of a session with two windows started two
++            // connections, and nothing could close the first one any more. Not for a port
++            // forward: its round state never leaves "connecting", so its reconnect would do nothing.
++            let thread = (!session.is_port_forward()).then(|| session.thread.clone());
++            let handle = std::thread::spawn(move || {
+                 let round = session.connection_round_state.lock().unwrap().new_round();
+                 io_loop(session, round);
+             });
++            if let Some(thread) = thread {
++                *thread.lock().unwrap() = Some(handle);
++            }
+         }
+         Ok(())
+     } else {

@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:02:05 +0900
+Subject: [PATCH 224/259] hjviewer: review fixes for a login while the service
+ is starting its server
+
+What could happen: on an installed Windows PC whose HJViewer had ended, a
+person opens it and logs in while the service is still busy starting the
+server. After 1.5 s the login went out with the ID and the key of the
+Windows user's own profile, or unsigned, so the PC did not get into their
+list until they logged out and in again. A support code or the access
+password got a network error, although the server came seconds later.
+
+Why: before both go out, reach (src/hjviewer_idle/win.rs) wakes the service
+and waits for its server, but a first question without an answer counted as
+no service that serves this Windows session. The service answers on the loop
+that also launches the server (src/platform/windows.rs run_service,
+launch_server), so while CreateProcessAsUserW blocks it says nothing either.
+
+What changes: only a no that comes at once ends the wait. A pipe that is not
+there and a session that the service refuses fail in milliseconds; a busy
+service runs into the limits of ask, a second or more, and is asked again.
+It is the first quick no that counts, not only the first look's: a session
+that the service does not serve still hears no soon after the service is free
+again, not after the whole wait.
+
+The comments now say how long the wait is: about 10 s, as the clock is read
+between two looks, and it can come twice for a login that binds the PC
+(config_synced before the request, server_there before the bind request of
+its answer is handed over).
+
+Left alone: a PC whose server answers and has its key, as a bound PC's does,
+never asks the service here. With the service stopped, not installed, or an
+older one, a login goes out at once as before. Known limit: a service that is
+busy for longer than the wait leaves the login as it was.
+
+Windows only code: type-checked for x86_64-pc-windows-msvc, not run there.
+win.rs was run on Linux with processes and sockets in the place of the
+service, its server and the pipes, the service blocked for 4 s while it
+launches: the login left after 1.5 s with the profile's ID and no key, and
+now leaves after 4.0 s with the service's ID and key. How long the launch
+blocks on a real PC is not known.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/hjviewer_idle/win.rs | 21 +++++++++++++--------
+ 1 file changed, 13 insertions(+), 8 deletions(-)
+
+diff --git a/src/hjviewer_idle/win.rs b/src/hjviewer_idle/win.rs
+index 25cb489..6d4ed02 100644
+--- a/src/hjviewer_idle/win.rs
++++ b/src/hjviewer_idle/win.rs
+@@ -22,7 +22,8 @@ use std::{
+ 
+ /// Ticks for which a window's word that it holds counts in the server.
+ const FRESH: u32 = 10;
+-/// How long a hand-over to the server waits for the server it woke.
++/// How long a hand-over to the server waits for the server it woke: about this, as the clock is
++/// read between two looks, and a look at a server that hangs takes seconds.
+ const REACH: Duration = Duration::from_secs(10);
+ /// How long the Flutter side gets to close the window before the process ends by itself.
+ const GONE_GRACE: f32 = 10.;
+@@ -38,8 +39,9 @@ fn installed_here() -> bool {
+     })
+ }
+ 
+-/// A word to the service and its answer; None without a service that serves this session and
+-/// knows the word (none installed, an older one, another Windows session).
++/// A word to the service and its answer. None comes at once without a service that serves this
++/// session and knows the word (none installed, an older one, another Windows session), and after
++/// a second or more from one that is busy: the loop that answers also launches the server.
+ async fn ask(word: &str) -> Option<String> {
+     let mut stream = ipc::connect_service(1000).await.ok()?;
+     hbb_common::timeout(1000, stream.send(&Data::HjvIdle(word.to_owned())))
+@@ -382,8 +384,9 @@ pub(crate) fn window_says(word: &str) {
+ 
+ /// Before something goes to the server over the main pipe (a login's request in
+ /// hjviewer_account's write_service_options, a command of core_main.rs): whether the server
+-/// answers, after waking a sleeping service and waiting REACH at most for its server. True at
+-/// once where no service of this HJViewer can sleep.
++/// answers, after waking a sleeping service and waiting about REACH for its server. True at once
++/// where no service of this HJViewer can sleep. A login that binds this PC can wait twice: in
++/// config_synced before its request, and here before its answer's bind request is handed over.
+ pub(crate) fn server_there() -> bool {
+     there(false)
+ }
+@@ -410,6 +413,7 @@ fn there(sync: bool) -> bool {
+ async fn reach(sync: bool) -> bool {
+     let until = Instant::now() + REACH;
+     let mut looks = 0u32;
++    let mut served = false;
+     loop {
+         if let Ok(mut pipe) = ipc::connect(1000, "").await {
+             // what comes next is use: the five minutes start over. Only an answer counts, as the
+@@ -422,9 +426,10 @@ async fn reach(sync: bool) -> bool {
+         }
+         // again every couple of seconds: a service about to sleep answers "awake" once more
+         if looks % 8 == 0 {
+-            let answered = wake().await.is_some();
+-            if !answered && looks == 0 {
+-                // no service that serves this session: nothing to wait for
++            let asked = Instant::now();
++            served |= wake().await.is_some();
++            if !served && asked.elapsed() < Duration::from_secs(1) {
++                // a quick no (see ask): no service that serves this session, nothing to wait for
+                 return false;
+             }
+         }

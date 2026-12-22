@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:04:19 +0900
+Subject: [PATCH 211/259] hjviewer: libzstd 1.6.0 (zstd-sys 2.2.0, zstd-safe
+ 7.4.2)
+
+Cargo.lock only. libzstd 1.5.1 to 1.5.7 can put up to 64 KiB of an internal buffer,
+possibly uninitialised memory, into the output of a streaming decompression of crafted data
+(CVE-2026-124851, fixed in 1.6.0). The clipboard contents and the file blocks that a peer
+sends compressed go through that decoder. The frame format is unchanged, so 1.9.5 and older
+versions read each other's data. The same two entries clear nine zstd-safe advisories
+(RUSTSEC-2026-0395, -0397, -0399 to -0404 and -0406) and RUSTSEC-2026-0410 of zstd-sys, which
+the list of known advisories carried until now.
+
+Backported from rustdesk/rustdesk 573e6a600fc52825eacef7e1e83d78af4635b713 (deps: bump openssl to 0.10.78, zstd-safe to 7.4.2 and zstd-sys to 2.2.0), by rustdesk.
+Against upstream's diff: the two zstd entries only. Its openssl entries (the openssl crate,
+built for Android and Linux) wait for the next change of the lock file.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ Cargo.lock | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 9ffa093..fcf7b47 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -10958,18 +10958,18 @@ dependencies = [
+ 
+ [[package]]
+ name = "zstd-safe"
+-version = "7.1.0"
++version = "7.4.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1cd99b45c6bc03a018c8b8a86025678c87e55526064e38f9df301989dce7ec0a"
++checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+ dependencies = [
+  "zstd-sys",
+ ]
+ 
+ [[package]]
+ name = "zstd-sys"
+-version = "2.0.11+zstd.1.5.6"
++version = "2.2.0+zstd.1.6.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "75652c55c0b6f3e6f12eb786fe1bc960396bf05a1eb3bf1f3691c3610ac2e6d4"
++checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
+ dependencies = [
+  "cc",
+  "pkg-config",

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ysfaculty <haejin.cho@yonsei.ac.kr>
 Date: Wed, 11 Nov 2026 23:02:30 +0900
-Subject: [PATCH 186/194] hjviewer: review fixes for the stray 1 before Korean
+Subject: [PATCH 186/259] hjviewer: review fixes for the stray 1 before Korean
  after deleting
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

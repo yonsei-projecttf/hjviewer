@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 02:22:41 +0900
+Subject: [PATCH 251/259] hjviewer: the Android keyboard is asked not to learn
+ what is typed to a PC
+
+What is typed into a remote session holds passwords, and the PC shows dots
+for them while the keyboard sees plain text in an ordinary field: Gboard
+offered words typed there again later. The hidden field now asks the keyboard
+not to learn from it (Android's IME_FLAG_NO_PERSONALIZED_LEARNING). On Gboard
+the Korean layouts, the suggestions and auto-correction stay, its incognito
+sign shows beside them, and its voice typing is off in this field. iOS has no
+such flag.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index f3da2a0..9374994 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -1102,6 +1102,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+                       // iOS: type ' " - as they are, not as ’ ” —.
+                       smartDashesType: SmartDashesType.disabled,
+                       smartQuotesType: SmartQuotesType.disabled,
++                      // Android: asks the keyboard not to learn what is typed to
++                      // a PC (passwords). Gboard shows its incognito sign, and
++                      // its voice typing is off here.
++                      enableIMEPersonalizedLearning: false,
+                       // Flutter 3.16.9 Android.
+                       // `enableSuggestions` causes secure keyboard to be shown.
+                       // https://github.com/flutter/flutter/issues/139143

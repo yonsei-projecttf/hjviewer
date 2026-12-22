@@ -1,0 +1,207 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:38:36 +0900
+Subject: [PATCH 233/259] hjviewer: a new video decoder waits for a key frame
+ instead of giving up on the codec
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+What a user could see: the remote picture breaks off and then goes on in another codec for
+the rest of the session. It takes a rare order of messages, but the cure that a later commit
+gives the menu's 새로 고침 has the PC send the message that starts it, so this has to be safe
+first.
+
+Why: every SwitchDisplay from the PC makes the viewer begin a new decoder for that monitor
+(src/client/io_loop.rs, MediaData::Reset; VideoHandler::reset in src/client.rs), and a new
+decoder can only begin with a key frame. When another frame came first, handle_frame took
+the failed first frame for a decoder that does not work: it set fail_counter to its maximum
+at once, and the video thread marked the codec as unsupported for the whole session and told
+the PC so. The PC writes its answer to a question for a monitor's geometry straight to the
+connection (src/server/connection.rs, MessageQuery), while frames wait in a queue. So a
+refresh followed by that question, as a monitor opened in a window of its own sends them
+(flutter/lib/models/model.dart), can bring "key frame, SwitchDisplay, other frame".
+
+What changes: only frames that are not key frames reach the decoder through the video queue.
+One that would be the first of a new decoder is now dropped, discard_queue is set (the rule
+that was there: nothing from the queue until the next key frame) and the PC is asked for a
+new picture, once. The log says so ("hjv picture: display N: no key frame for a new
+decoder, asked for one", one line in 10 s).
+
+Left alone: a key frame goes to the decoder as before, and a decoder that fails on one is
+still marked as unsupported. No new state, no new message.
+
+src/hjviewer_picture.rs takes the parts of 1.9.5's work on the picture that need nothing of
+Flutter. Few, the limit for the log lines that later commits add on the viewer and on the PC,
+is already in it so that each of those can be taken back alone; until then rustc calls it
+unused.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/client.rs           |  10 ++++
+ src/hjviewer_picture.rs | 121 ++++++++++++++++++++++++++++++++++++++++
+ src/lib.rs              |   1 +
+ 3 files changed, 132 insertions(+)
+ create mode 100644 src/hjviewer_picture.rs
+
+diff --git a/src/client.rs b/src/client.rs
+index 1dfa95e..8718523 100644
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -4054,6 +4054,16 @@ pub fn start_video_thread<F, T>(
+                                     if discard_queue.read().unwrap().clone() {
+                                         continue;
+                                     }
++                                    if crate::hjviewer_picture::waits_for_key(
++                                        video_handler
++                                            .as_ref()
++                                            .map_or(true, |h: &VideoHandler| h.first_frame),
++                                        &discard_queue,
++                                        vf.display as usize,
++                                        || session.refresh_video(vf.display as _),
++                                    ) {
++                                        continue;
++                                    }
+                                     vf
+                                 } else {
+                                     continue;
+diff --git a/src/hjviewer_picture.rs b/src/hjviewer_picture.rs
+new file mode 100644
+index 0000000..8f94cff
+--- /dev/null
++++ b/src/hjviewer_picture.rs
+@@ -0,0 +1,121 @@
++//! HJViewer: a remote picture that is right from its first frame (1.9.5).
++//! The parts that need nothing of Flutter. The hook in src/client.rs calls them; the tests run
++//! without the flutter feature.
++#![cfg_attr(not(feature = "flutter"), allow(dead_code))]
++use hbb_common::log;
++use std::{
++    sync::{Mutex, RwLock},
++    time::{Duration, Instant},
++};
++
++/// A decoder that has decoded nothing yet (new, or begun anew by a SwitchDisplay) can only begin
++/// with a key frame. Another frame is not given to it: the queue drops frames until the next key
++/// frame, and one is asked for. A frame that fails there marks the codec as unsupported for the
++/// whole session (client.rs, "check invalid decoders").
++pub fn waits_for_key(
++    fresh_decoder: bool,
++    discard_queue: &RwLock<bool>,
++    display: usize,
++    ask: impl FnOnce(),
++) -> bool {
++    if !fresh_decoder {
++        return false;
++    }
++    *discard_queue.write().unwrap() = true;
++    hbb_common::throttled_log!(
++        Duration::from_secs(10),
++        warn,
++        "hjv picture: display {}: no key frame for a new decoder, asked for one",
++        display
++    );
++    ask();
++    true
++}
++
++/// A log site that a peer can fire lets a few lines through and then one in `every`. An order of
++/// messages shows in lines that follow each other at once, which throttled_log! would count as
++/// one; a peer that sends without end gets one line in `every`. A line that follows suppressed
++/// ones says how many it stands for.
++pub struct Few {
++    burst: u32,
++    every: Duration,
++    /// (lines left, last refill, occurrences since the last line)
++    state: Mutex<(u32, Option<Instant>, u64)>,
++}
++
++pub const LOG_BURST: u32 = 8;
++pub const LOG_EVERY: Duration = Duration::from_millis(500);
++
++impl Few {
++    pub const fn new(burst: u32, every: Duration) -> Self {
++        Self {
++            burst,
++            every,
++            state: Mutex::new((burst, None, 0)),
++        }
++    }
++
++    /// One occurrence: Some(n) when a line is due, standing for n of them.
++    pub fn due(&self, now: Instant) -> Option<u64> {
++        let mut state = self.state.lock().unwrap();
++        let (left, since, suppressed) = &mut *state;
++        match *since {
++            Some(t) => {
++                let n =
++                    now.saturating_duration_since(t).as_millis() / self.every.as_millis().max(1);
++                if n > 0 {
++                    *left = (*left as u128 + n).min(self.burst as u128) as u32;
++                    *since = Some(now);
++                }
++            }
++            None => *since = Some(now),
++        }
++        *suppressed += 1;
++        if *left == 0 {
++            return None;
++        }
++        *left -= 1;
++        Some(std::mem::replace(suppressed, 0))
++    }
++
++    pub fn info(&self, line: std::fmt::Arguments) {
++        match self.due(Instant::now()) {
++            Some(1) => log::info!("{}", line),
++            Some(n) => log::info!("{} (x{})", line, n),
++            None => {}
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn hjv_picture_fresh_decoder_waits_for_a_key_frame() {
++        let discard = RwLock::new(false);
++        let mut asked = 0;
++        assert!(waits_for_key(true, &discard, 0, || asked += 1));
++        assert!(*discard.read().unwrap());
++        assert_eq!(asked, 1);
++        let discard = RwLock::new(false);
++        assert!(!waits_for_key(false, &discard, 0, || asked += 1));
++        assert!(!*discard.read().unwrap());
++        assert_eq!(asked, 1);
++    }
++
++    #[test]
++    fn hjv_picture_log_keeps_a_burst_and_bounds_a_flood() {
++        let few = Few::new(3, Duration::from_millis(500));
++        let t = Instant::now();
++        let ms = Duration::from_millis;
++        assert_eq!(few.due(t), Some(1));
++        assert_eq!(few.due(t + ms(1)), Some(1));
++        assert_eq!(few.due(t + ms(2)), Some(1));
++        assert_eq!(few.due(t + ms(3)), None);
++        assert_eq!(few.due(t + ms(4)), None);
++        // then one line in `every`, and it stands for those that were not written
++        assert_eq!(few.due(t + ms(600)), Some(3));
++        assert_eq!(few.due(t + ms(700)), None);
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index d8e8073..1774217 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -51,6 +51,7 @@ mod hjviewer_cm;
+ #[cfg(any(windows, test))]
+ mod hjviewer_idle;
+ mod hjviewer_incoming;
++mod hjviewer_picture;
+ mod hjviewer_ready;
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
+ mod hjviewer_wol;

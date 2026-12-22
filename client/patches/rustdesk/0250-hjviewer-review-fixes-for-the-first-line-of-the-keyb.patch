@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 00:25:53 +0900
+Subject: [PATCH 250/259] hjviewer: review fixes for the first line of the
+ keyboard log
+
+A line of the log shows the last characters of the hidden field. With the
+keyboard still open while the button is held (a floating keyboard on a
+tablet), the first line showed up to 24 characters typed before the log was
+switched on, a password among them. The field starts over first now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index 2c80b0f..f3da2a0 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -769,6 +769,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   // starts the keyboard log, the next one shows it to copy.
+   void _onKeyboardButtonLongPress() {
+     if (!_softKeyboardLog.on) {
++      // A line shows the end of the field: none of what was typed before.
++      _startSoftKeyboardOver();
+       _softKeyboardLog.start();
+       showToast('Keyboard log on. Type, then long-press the keyboard button.');
+       return;

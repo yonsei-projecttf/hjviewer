@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:02:05 +0900
+Subject: [PATCH 225/259] hjviewer: review fixes for a login on a new
+ installation that has no key yet
+
+What could happen: on a PC where HJViewer was installed only moments ago, a
+person logs in before the service's server has registered for the first time.
+The login went out unsigned, so the PC did not get into their list until they
+logged out and in again.
+
+Why: the server makes its key pair when it first registers
+(src/rendezvous_mediator.rs register_pk, hbb_common's Config::get_key_pair).
+Until then its config has an ID and an empty pair, and take_config
+(src/hjviewer_idle/win.rs) took that over and counted it as synced.
+
+What changes: a config without a key pair is not taken, as in the sync of
+Linux and macOS (src/server.rs, Config::is_empty), so the wait of the commit
+before goes on until the key is there. The support code and the access
+password wait the same way (src/hjviewer_access/guest.rs this_pc).
+
+Left alone: a PC that has registered once has its key, so nothing changes for
+a bound PC. The window's own sync when it opens (server.rs start_server) still
+takes such a config, as in 1.9.4. Where the server does not get as far as
+registering, a login now waits about 10 s and then goes out unsigned as
+before.
+
+Windows only code: type-checked for x86_64-pc-windows-msvc, not run there. In
+the same run on Linux, with a key that comes 3 s after the server's start, the
+login left at once without a key, and now leaves 2.3 s later, signed by the
+service's key.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/hjviewer_idle/win.rs | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/hjviewer_idle/win.rs b/src/hjviewer_idle/win.rs
+index 6d4ed02..b81b42f 100644
+--- a/src/hjviewer_idle/win.rs
++++ b/src/hjviewer_idle/win.rs
+@@ -441,7 +441,8 @@ async fn reach(sync: bool) -> bool {
+     }
+ }
+ 
+-/// As server.rs start_server.
++/// As server.rs start_server, but not a config without a key pair: on a new installation the
++/// server makes its own only when it first registers.
+ async fn take_config<T>(pipe: &mut ipc::ConnectionTmpl<T>) -> bool
+ where
+     T: AsyncRead + AsyncWrite + Unpin,
+@@ -454,6 +455,9 @@ where
+         return false;
+     };
+     let (config, config2) = *configs;
++    if config.is_empty() {
++        return false;
++    }
+     Config::set(config);
+     Config2::set(config2);
+     true

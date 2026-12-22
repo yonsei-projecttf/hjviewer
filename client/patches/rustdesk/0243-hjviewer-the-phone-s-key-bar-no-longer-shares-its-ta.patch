@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 20:44:46 +0900
+Subject: [PATCH 243/259] hjviewer: the phone's key bar no longer shares its
+ taps with the canvas
+
+The key bar was a child of the region that turns touches into mouse input, so a tap on a key
+also took part in the canvas's double tap and long press. One tap came 300 ms late; two quick
+taps on an arrow, or six on Backspace, sent no key but double clicks to the PC, at its
+pointer; a held key became a right click, and a tap between two keys a left click. The bar,
+the cursor and the touch-mode virtual mouse now lie in a Stack beside that region
+(withKeyHelpTools). The mouse-mode virtual mouse stays inside: holding one of its buttons
+while another finger drags needs both pointers in the canvas recognizers. A test in
+hjviewer_phone_test.dart keeps the arrangement.
+
+Backported from rustdesk/rustdesk 0f65927e914926571774a5773acc1f61029a8745 (fix(mobile): move the key bar out of the canvas gesture region (#17379)), by rustdesk.
+Against upstream's diff: placed by hand, as our page hands afterBackspace to the bar and has
+no chat keyboard there; the test is ours.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/mobile/pages/remote_page.dart | 43 +++++++++++++----------
+ flutter/test/hjviewer_phone_test.dart     | 18 ++++++++++
+ 2 files changed, 42 insertions(+), 19 deletions(-)
+
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index 82726c9..bdfd9e4 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -725,12 +725,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+                               }
+                               return Container(
+                                 color: MyTheme.canvasColor,
+-                                child: inputModel.isPhysicalMouse.value
+-                                    ? getBodyForMobile()
+-                                    : RawTouchGestureDetectorRegion(
+-                                        child: getBodyForMobile(),
+-                                        ffi: gFFI,
+-                                      ),
++                                child: withKeyHelpTools(
++                                    inputModel.isPhysicalMouse.value
++                                        ? getBodyForMobile()
++                                        : RawTouchGestureDetectorRegion(
++                                            child: getBodyForMobile(),
++                                            ffi: gFFI,
++                                          )),
+                               );
+                             }),
+                           ),
+@@ -899,8 +900,21 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+       !gFFI.canvasModel.cursorEmbedded &&
+       !gFFI.inputModel.relativeMouseMode.value;
+ 
++  // The key bar sits above the canvas, outside its gesture region: a touch on the bar must not
++  // also reach the canvas recognizers, which would send it to the PC as a click (upstream #17379).
++  // The cursor and the touch-mode virtual mouse stay above the bar, as they were inside the canvas
++  // stack. The mouse-mode virtual mouse stays inside the region: see getBodyForMobile.
++  Widget withKeyHelpTools(Widget body) => Stack(children: [
++        Positioned.fill(child: body),
++        KeyHelpTools(
++            keyboardIsVisible: keyboardVisibilityController.isVisible,
++            showGestureHelp: _showGestureHelp,
++            afterBackspace: isIOS ? _afterKeyBarBackspace : null),
++        if (showCursorPaint) CursorPaint(widget.id),
++        if (gFFI.ffiModel.touchMode) FloatingMouse(ffi: gFFI),
++      ]);
++
+   Widget getBodyForMobile() {
+-    final keyboardIsVisible = keyboardVisibilityController.isVisible;
+     return Container(
+         color: MyTheme.canvasColor,
+         child: Stack(children: () {
+@@ -911,10 +925,6 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+               right: 10,
+               child: QualityMonitor(gFFI.qualityMonitorModel),
+             ),
+-            KeyHelpTools(
+-                keyboardIsVisible: keyboardIsVisible,
+-                showGestureHelp: _showGestureHelp,
+-                afterBackspace: isIOS ? _afterKeyBarBackspace : null),
+             SizedBox(
+               width: 0,
+               height: 0,
+@@ -949,14 +959,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+                     ).workaroundFreezeLinuxMint(),
+             ),
+           ];
+-          if (showCursorPaint) {
+-            paints.add(CursorPaint(widget.id));
+-          }
+-          if (gFFI.ffiModel.touchMode) {
+-            paints.add(FloatingMouse(
+-              ffi: gFFI,
+-            ));
+-          } else {
++          // Holding a virtual button while another finger drags needs both pointers in the canvas
++          // recognizers (isSpecialHoldDragActive), so these stay inside the gesture region.
++          if (!gFFI.ffiModel.touchMode) {
+             paints.add(FloatingMouseWidgets(
+               ffi: gFFI,
+             ));
+diff --git a/flutter/test/hjviewer_phone_test.dart b/flutter/test/hjviewer_phone_test.dart
+index 4f867e0..0501066 100644
+--- a/flutter/test/hjviewer_phone_test.dart
++++ b/flutter/test/hjviewer_phone_test.dart
+@@ -452,4 +452,22 @@ void main() {
+           reason: '$side');
+     }
+   });
++
++  test('the key bar sits outside the canvas gesture region (upstream #17379)',
++      () {
++    final page = File('lib/mobile/pages/remote_page.dart').readAsStringSync();
++    final wrap = page.substring(
++        page.indexOf('Widget withKeyHelpTools(Widget body)'),
++        page.indexOf('Widget getBodyForMobile()'));
++    final canvas = page.substring(page.indexOf('Widget getBodyForMobile()'),
++        page.indexOf('Widget getBodyForDesktopWithListener()'));
++    // the bar lies beside the canvas in the wrapper's Stack, not inside the canvas, whose
++    // recognizers would turn a quick tap on a key into a click on the PC
++    expect(wrap, contains('KeyHelpTools('));
++    expect(canvas, isNot(contains('KeyHelpTools(')));
++    expect(
++        page,
++        contains(RegExp(
++            r'child: withKeyHelpTools\(\s*inputModel\.isPhysicalMouse\.value')));
++  });
+ }

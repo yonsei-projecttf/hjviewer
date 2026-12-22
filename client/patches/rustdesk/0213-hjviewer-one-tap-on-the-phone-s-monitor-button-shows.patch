@@ -1,0 +1,288 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 16:36:40 +0900
+Subject: [PATCH 213/259] hjviewer: one tap on the phone's monitor button shows
+ the PC's next monitor
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+On a phone or tablet that controls a PC with two monitors, the monitor button of
+the session bar opened a dialog over the picture, with the monitors' numbers above
+the picture options. Going to the other monitor took a second tap in it, and
+outside the dialog nothing said which monitor was on the screen.
+
+The button (flutter/lib/mobile/pages/remote_page.dart, getBottomAppBar) called
+showOptions, the one place of the phone app that offered the monitors.
+
+What changes:
+- A tap goes to the next monitor, from the last one to the first (hjvNextMonitor),
+  through openMonitorInTheSameTab, as the dialog's numbers do. So it counts as the
+  user's choice for the refresh after the first picture and for the monitor a
+  reconnect goes back to.
+- The icon carries the number of the monitor shown. A screen reader hears it in the
+  button's name (모니터 전환 (2개 중 1번)) and after a tap (2번 모니터).
+- The button is an Obx over the shared states: switchToNewDisplay sets the current
+  monitor at the tap without notifying, so a button built from FfiModel would show
+  the old number until the PC answered.
+- With one monitor there is no button. It is greyed before the first picture, when
+  a switch can offset the view, and in a privacy mode in which the dialog offered
+  no numbers (allowDisplaySwitchInPrivacyMode).
+- The dialog, unchanged, is the first entry of the session's menu: 화면 설정 /
+  Display settings.
+
+The rule, the icon and the texts are in common/hjviewer_monitor.dart without the
+bridge, so that they can be tested; common/hjviewer_monitor_ui.dart wires them.
+hjvLabels.displayOptions goes with the old button, its only user.
+
+Left alone: showOptions and its numbers, the switch itself (common.dart,
+model.dart), the camera page, the desktop. The tap leaves the keyboard as it is;
+the old button closed it to make room for the dialog.
+
+Tests: test/hjviewer_monitor_test.dart, where a tap goes with one, two and three
+monitors, from all of them at once and from one that is gone; the number on the
+icon, which a screen reader does not read a second time, and the texts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common/hjviewer_labels.dart     |  1 -
+ flutter/lib/common/hjviewer_monitor.dart    | 48 +++++++++++++++++
+ flutter/lib/common/hjviewer_monitor_ui.dart | 43 +++++++++++++++
+ flutter/lib/mobile/pages/remote_page.dart   | 18 +++----
+ flutter/test/hjviewer_monitor_test.dart     | 58 +++++++++++++++++++++
+ 5 files changed, 158 insertions(+), 10 deletions(-)
+ create mode 100644 flutter/lib/common/hjviewer_monitor.dart
+ create mode 100644 flutter/lib/common/hjviewer_monitor_ui.dart
+ create mode 100644 flutter/test/hjviewer_monitor_test.dart
+
+diff --git a/flutter/lib/common/hjviewer_labels.dart b/flutter/lib/common/hjviewer_labels.dart
+index 2909284..879d193 100644
+--- a/flutter/lib/common/hjviewer_labels.dart
++++ b/flutter/lib/common/hjviewer_labels.dart
+@@ -17,7 +17,6 @@ class HjvLabels {
+ 
+   // the phone's session bar
+   String get disconnect => _t('연결 끊기', 'Disconnect');
+-  String get displayOptions => _t('화면 옵션', 'Display options');
+   String get keyboard => _t('키보드', 'Keyboard');
+   String get mobileActions => _t('모바일 동작', 'Mobile actions');
+   String get mouseTouch => _t('마우스·터치 모드', 'Mouse and touch mode');
+diff --git a/flutter/lib/common/hjviewer_monitor.dart b/flutter/lib/common/hjviewer_monitor.dart
+new file mode 100644
+index 0000000..90e24cc
+--- /dev/null
++++ b/flutter/lib/common/hjviewer_monitor.dart
+@@ -0,0 +1,48 @@
++// HJViewer 1.9.5, the phone's monitor button: one tap shows the PC's next monitor (1, 2, 1; with
++// three 1, 2, 3, 1) and the icon carries the number of the one shown. The picture options the
++// button opened until 1.9.4 are [화면 설정] in the session's menu. The rule, the icon and the
++// texts in Korean and English, without the bridge, so that ci.sh tests them with the web
++// stand-in; hjviewer_monitor_ui.dart wires them into the phone's session bar.
++
++import 'package:flutter/material.dart';
++
++/// The monitor a tap goes to; null when the PC has no other one. From all monitors at once
++/// (-1) and from one that is gone it is the first.
++int? hjvNextMonitor(int current, int count) {
++  if (count < 2) return null;
++  return current < 0 || current >= count ? 0 : (current + 1) % count;
++}
++
++class HjvMonitorTexts {
++  final bool korean;
++  const HjvMonitorTexts(this.korean);
++
++  String _t(String ko, String en) => korean ? ko : en;
++
++  // the button's tooltip and accessibility name; without a number while all monitors show
++  String button(int? shown, int count) => shown == null
++      ? _t('모니터 전환', 'Switch monitor')
++      : _t('모니터 전환 ($count개 중 $shown번)', 'Switch monitor ($shown of $count)');
++  // what a screen reader says after a tap
++  String shown(int shown) => _t('$shown번 모니터', 'Monitor $shown');
++  // the session menu's entry
++  String get settings => _t('화면 설정', 'Display settings');
++}
++
++/// The bar's monitor icon with the number of the monitor shown on its screen.
++Widget hjvMonitorIcon(int? number) =>
++    Stack(alignment: Alignment.center, children: [
++      const Icon(Icons.tv_outlined),
++      if (number != null)
++        // the glyph's screen has its middle one pixel above the icon's
++        Padding(
++            padding: const EdgeInsets.only(bottom: 2),
++            child: ExcludeSemantics(
++                child: Builder(
++                    builder: (context) => Text('$number',
++                        style: TextStyle(
++                            fontSize: 11,
++                            height: 1,
++                            fontWeight: FontWeight.w700,
++                            color: IconTheme.of(context).color))))),
++    ]);
+diff --git a/flutter/lib/common/hjviewer_monitor_ui.dart b/flutter/lib/common/hjviewer_monitor_ui.dart
+new file mode 100644
+index 0000000..cf4c68a
+--- /dev/null
++++ b/flutter/lib/common/hjviewer_monitor_ui.dart
+@@ -0,0 +1,43 @@
++// HJViewer 1.9.5, the phone's monitor button in the session bar: hjviewer_monitor.dart has the
++// rule, the icon and the texts; the phone's remote_page.dart calls in here.
++
++import 'package:flutter/material.dart';
++import 'package:flutter/semantics.dart';
++import 'package:flutter_hbb/common.dart';
++import 'package:flutter_hbb/common/hjviewer_monitor.dart';
++import 'package:flutter_hbb/common/shared_state.dart';
++import 'package:flutter_hbb/common/widgets/toolbar.dart';
++import 'package:flutter_hbb/models/model.dart';
++import 'package:get/get.dart';
++
++HjvMonitorTexts get hjvMonitorTexts =>
++    HjvMonitorTexts(translate('Cancel') == '취소');
++
++/// The bar's button; nothing for a PC with one monitor.
++Widget hjvMonitorButton(FFI ffi, String id, Color color) => Obx(() {
++      final pi = ffi.ffiModel.pi;
++      final count = pi.displaysCount.value;
++      final current = CurrentDisplayState.find(id).value;
++      final privacy = PrivacyModeState.find(id).value;
++      final waiting = ffi.ffiModel.waitForFirstImage.value;
++      final next = hjvNextMonitor(current, count);
++      if (next == null) return const Offstage();
++      final shown = current >= 0 && current < count ? current + 1 : null;
++      final t = hjvMonitorTexts;
++      return IconButton(
++          tooltip: t.button(shown, count),
++          color: color,
++          icon: hjvMonitorIcon(shown),
++          // Greyed before the first picture (model.dart goes back to the last monitor then, and a
++          // switch before it can offset the view) and in a privacy mode in which the dialog did
++          // not offer its numbers.
++          onPressed: waiting ||
++                  (privacy.isNotEmpty &&
++                      !allowDisplaySwitchInPrivacyMode(pi, privacy))
++              ? null
++              : () {
++                  openMonitorInTheSameTab(next, ffi, pi);
++                  SemanticsService.announce(
++                      t.shown(next + 1), TextDirection.ltr);
++                });
++    });
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index ba45079..29757df 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -20,6 +20,7 @@ import '../../common/hjv_semantics.dart';
+ import '../../common/hjv_style.dart';
+ import '../../common/hjv_text_scale.dart';
+ import '../../common/hjviewer_labels.dart';
++import '../../common/hjviewer_monitor_ui.dart';
+ import '../../common/hjviewer_android.dart';
+ import '../../common/hjviewer_end_lock_ui.dart';
+ import '../../common/hjviewer_session_rules.dart';
+@@ -790,15 +791,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+                         },
+                       );
+                     }),
+-                    IconButton(
+-                      tooltip: hjvLabels.displayOptions,
+-                      color: iconColor,
+-                      icon: Icon(Icons.tv_outlined),
+-                      onPressed: () {
+-                        setState(() => _showEdit = false);
+-                        showOptions(context, widget.id, gFFI.dialogManager);
+-                      },
+-                    )
++                    // HJViewer 1.9.5: one tap, the next monitor
++                    hjvMonitorButton(gFFI, widget.id, iconColor),
+                   ] +
+                   (isWebDesktop || ffiModel.viewOnly || !ffiModel.keyboard
+                       ? []
+@@ -1029,7 +1023,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     // HJViewer (W7): [파일 전송] switches this session to the same PC's file transfer
+     final hjvSwitch = !isWeb && gFFI.ffiModel.pi.isSet.value;
+     const hjvSwitchIndex = -1;
++    // HJViewer 1.9.5: the picture options, which the monitor button opened until 1.9.4
++    const hjvDisplayIndex = -2;
+     final List<PopupMenuEntry<int>> more = [
++      PopupMenuItem<int>(
++          child: Text(hjvMonitorTexts.settings), value: hjvDisplayIndex),
+       if (hjvSwitch)
+         PopupMenuItem<int>(
+             child: Text(translate('Transfer file')), value: hjvSwitchIndex),
+@@ -1061,6 +1059,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+             to: HjvSwitchTarget.files,
+             id: id,
+             forceRelay: widget.forceRelay ?? false);
++      } else if (index == hjvDisplayIndex) {
++        if (mounted) showOptions(context, id, gFFI.dialogManager);
+       } else if (index != null) {
+         if (index < mobileActionMenus.length) {
+           mobileActionMenus[index].onPressed?.call();
+diff --git a/flutter/test/hjviewer_monitor_test.dart b/flutter/test/hjviewer_monitor_test.dart
+new file mode 100644
+index 0000000..1d9d736
+--- /dev/null
++++ b/flutter/test/hjviewer_monitor_test.dart
+@@ -0,0 +1,58 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_hbb/common/hjviewer_monitor.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++// 1.9.5, the phone's monitor button (common/hjviewer_monitor.dart): where one tap goes, and the
++// number the button shows and says. Plain Flutter, no bridge.
++
++void main() {
++  test('a tap goes to the next monitor, from the last one to the first', () {
++    // two monitors: 1, 2, 1
++    expect(hjvNextMonitor(0, 2), 1);
++    expect(hjvNextMonitor(1, 2), 0);
++    // three: 1, 2, 3, 1
++    expect(hjvNextMonitor(0, 3), 1);
++    expect(hjvNextMonitor(1, 3), 2);
++    expect(hjvNextMonitor(2, 3), 0);
++    // one monitor: nowhere to go, and the bar has no button
++    expect(hjvNextMonitor(0, 1), isNull);
++    expect(hjvNextMonitor(0, 0), isNull);
++    // all monitors at once (-1) and a monitor that is gone: the first
++    expect(hjvNextMonitor(-1, 2), 0);
++    expect(hjvNextMonitor(2, 2), 0);
++  });
++
++  testWidgets('the button shows the number of the monitor and says it',
++      (tester) async {
++    final semantics = tester.ensureSemantics();
++    const ko = HjvMonitorTexts(true), en = HjvMonitorTexts(false);
++    expect(ko.button(1, 2), '모니터 전환 (2개 중 1번)');
++    expect(en.button(2, 3), 'Switch monitor (2 of 3)');
++    expect(ko.button(null, 2), '모니터 전환');
++    expect(en.button(null, 2), 'Switch monitor');
++    expect(ko.shown(2), '2번 모니터');
++    expect(en.shown(2), 'Monitor 2');
++    expect(ko.settings, '화면 설정');
++    expect(en.settings, 'Display settings');
++
++    Widget bar(int? number) => MaterialApp(
++        home: Scaffold(
++            body: Center(
++                child: IconButton(
++                    tooltip: ko.button(number, 2),
++                    icon: hjvMonitorIcon(number),
++                    onPressed: () {}))));
++    await tester.pumpWidget(bar(2));
++    expect(find.text('2'), findsOneWidget);
++    // the number is for the eye: a screen reader hears it in the button's name
++    expect(find.bySemanticsLabel('2'), findsNothing);
++    expect(
++        tester.getSemantics(find.byType(IconButton)),
++        containsSemantics(
++            tooltip: '모니터 전환 (2개 중 2번)', isButton: true, hasTapAction: true));
++    // all monitors at once: the icon alone
++    await tester.pumpWidget(bar(null));
++    expect(find.byType(Text), findsNothing);
++    semantics.dispose();
++  });
++}

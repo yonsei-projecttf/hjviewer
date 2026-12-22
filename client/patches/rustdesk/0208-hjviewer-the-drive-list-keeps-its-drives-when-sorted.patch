@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:04:17 +0900
+Subject: [PATCH 208/259] hjviewer: the drive list keeps its drives when sorted
+ by size or type
+
+One step up from C:\ the file transfer shows the PC's drives. The sorts by size and by type
+knew only folders and files, so with one of them chosen that page was empty. Drives are now
+sorted with the folders.
+
+Backported from rustdesk/rustdesk bec9853f0d91524cd03a5ed6a7ce98b8f6f63c21 (fix(flutter): show Windows drives when sorting by size or type (#16973)), by NotAFlightRisk.
+Against upstream's diff: the same lines; the test stands at the end of our file_model_test.dart.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/models/file_model.dart |  8 ++++++--
+ flutter/test/file_model_test.dart  | 15 +++++++++++++++
+ 2 files changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/flutter/lib/models/file_model.dart b/flutter/lib/models/file_model.dart
+index e8df16c..ecf0430 100644
+--- a/flutter/lib/models/file_model.dart
++++ b/flutter/lib/models/file_model.dart
+@@ -2093,7 +2093,9 @@ List<Entry> _sortList(List<Entry> list, SortBy sortType, bool ascending) {
+     return ascending ? list : list.reversed.toList();
+   } else if (sortType == SortBy.type) {
+     // making list of only folders.
+-    final dirs = list.where((element) => element.isDirectory).toList();
++    final dirs = list
++        .where((element) => element.isDirectory || element.isDrive)
++        .toList();
+ 
+     // sorting folders by name.
+     dirs.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+@@ -2118,7 +2120,9 @@ List<Entry> _sortList(List<Entry> list, SortBy sortType, bool ascending) {
+     }
+ 
+     // making list of only folders.
+-    final dirs = list.where((element) => element.isDirectory).toList();
++    final dirs = list
++        .where((element) => element.isDirectory || element.isDrive)
++        .toList();
+     // sorting folder list by name.
+     dirs.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+ 
+diff --git a/flutter/test/file_model_test.dart b/flutter/test/file_model_test.dart
+index 9455f2c..0c07b83 100644
+--- a/flutter/test/file_model_test.dart
++++ b/flutter/test/file_model_test.dart
+@@ -278,4 +278,19 @@ void main() {
+ 
+     expect(controller.directory.value.path, '/latest');
+   });
++
++  test('the Windows drive list keeps its drives under every sort', () {
++    for (final sort in SortBy.values) {
++      final directory = FileDirectory()
++        ..entries = ['C:', 'D:']
++            .map((name) => Entry()
++              ..name = name
++              ..entryType = 3)
++            .toList();
++      directory.changeSortStyle(sort);
++      expect(directory.entries.map((entry) => entry.name),
++          unorderedEquals(['C:', 'D:']),
++          reason: '$sort');
++    }
++  });
+ }

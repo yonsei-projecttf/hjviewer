@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:22:23 +0900
+Subject: [PATCH 238/259] hjviewer: a viewer that asks for a new picture gets
+ the PC's list of monitors with it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+What the user saw with an app up to 1.9.4: after some orders of messages the app's list of
+monitors stays behind the PC's, and the remote picture comes as stripes or not at all. The
+menu's 새로 고침 did not help, nor did the one refresh that 1.9.4's phone app asks for by
+itself; only going to the other monitor and back did.
+
+Why: a refresh (RefreshVideoDisplay, or the older RefreshVideo) begins a new capture and a new
+encoder on the PC, but does not say the monitors' places and sizes. The PC has told them and
+cannot know that the app lost them, for one because the login answer was written over a newer
+list (handlePeerInfo in flutter/lib/models/model.dart). So the previous commit cannot help
+there: for the PC nothing is new.
+
+What changes: before it begins the new picture the PC writes its list of monitors to the viewer
+that asked (src/server/connection/hjv_refresh_list.rs), the same message that the display
+service sends when the list changes (displays_to_msg); the commit
+"review fixes for the list of monitors that comes with a refresh" keeps that to the phone apps.
+The old app then replaces its list, and the key frame that follows is drawn right. The log says
+"hjv picture: again list [...]".
+
+It goes to that viewer alone and straight to its connection. A list in the connection's queue
+makes every video service begin anew (the PeerInfo arm of the loop in src/server/connection.rs);
+this one does not. And a list, unlike a SwitchDisplay, touches neither the viewer's decoder nor
+the resolution that was chosen for a monitor in the menu.
+
+Left alone: what a refresh does to the capture, a request for a screenshot, and connections
+that show a camera. The PC does not ask for the viewer's version: every viewer since 1.9.0
+handles a list in the middle of a session, and writes the same values again when its own was
+right.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/server/connection.rs                  |  3 +++
+ src/server/connection/hjv_refresh_list.rs | 17 +++++++++++++++++
+ src/server/display_service.rs             |  6 ++++++
+ src/server/hjv_picture.rs                 | 14 ++++++++++++--
+ 4 files changed, 38 insertions(+), 2 deletions(-)
+ create mode 100644 src/server/connection/hjv_refresh_list.rs
+
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index d0d5e89..d186108 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -3991,6 +3991,7 @@ impl Connection {
+                             if r {
+                                 // Refresh all videos.
+                                 // Compatibility with old versions and sciter(remote).
++                                self.hjv_list_again().await;
+                                 self.refresh_video_display(None);
+                             }
+                             self.update_auto_disconnect_timer();
+@@ -3998,6 +3999,7 @@ impl Connection {
+                     }
+                     Some(misc::Union::RefreshVideoDisplay(display)) => {
+                         if self.should_handle_render_broadcast_message() {
++                            self.hjv_list_again().await;
+                             self.refresh_video_display(Some(display as usize));
+                             self.update_auto_disconnect_timer();
+                         }
+@@ -6968,6 +6970,7 @@ pub struct AuthedConn {
+ 
+ mod hjv_account;
+ mod hjv_end_lock;
++mod hjv_refresh_list;
+ 
+ mod raii {
+     // ALIVE_CONNS: all connections, including unauthorized connections
+diff --git a/src/server/connection/hjv_refresh_list.rs b/src/server/connection/hjv_refresh_list.rs
+new file mode 100644
+index 0000000..decf959
+--- /dev/null
++++ b/src/server/connection/hjv_refresh_list.rs
+@@ -0,0 +1,17 @@
++//! HJViewer: a viewer that asks for a new picture gets the PC's list of monitors first (1.9.5).
++use super::*;
++
++impl Connection {
++    /// Written to this viewer alone, straight to its connection. A list that passes the
++    /// connection's queue makes every video service begin anew (the PeerInfo arm of the loop);
++    /// this one does not, and the refresh after it begins only what the viewer asked for.
++    /// Cameras have no such list.
++    pub(super) async fn hjv_list_again(&mut self) {
++        if self.view_camera {
++            return;
++        }
++        if let Some(msg) = crate::server::hjv_picture::list_again() {
++            self.send(msg).await;
++        }
++    }
++}
+diff --git a/src/server/display_service.rs b/src/server/display_service.rs
+index 347e0dc..b68ad39 100644
+--- a/src/server/display_service.rs
++++ b/src/server/display_service.rs
+@@ -652,6 +652,12 @@ fn displays_to_msg(displays: Vec<DisplayInfo>) -> Message {
+     msg_out
+ }
+ 
++/// HJV: the PC's list, as the message that tells it (hjv_picture.rs).
++pub(super) fn hjv_list_msg() -> Option<Message> {
++    let displays = get_sync_displays();
++    (!displays.is_empty()).then(|| displays_to_msg(displays))
++}
++
+ fn check_get_displays_changed_msg() -> Option<Message> {
+     #[cfg(target_os = "linux")]
+     {
+diff --git a/src/server/hjv_picture.rs b/src/server/hjv_picture.rs
+index 4ebd09d..da6a24e 100644
+--- a/src/server/hjv_picture.rs
++++ b/src/server/hjv_picture.rs
+@@ -1,6 +1,7 @@
+ //! HJViewer: the PC's side of the remote picture (1.9.5). A capturer that starts with another
+ //! geometry than the PC's list tells the viewers of its monitor, in the queue of its frames and
+-//! before the first of them. And the log says what the viewers were told.
++//! before the first of them. A viewer that asks for a new picture gets the PC's list again. And
++//! the log says what the viewers were told.
+ use super::{
+     display_service,
+     service::{GenericService, Service},
+@@ -41,7 +42,7 @@ fn news(
+     read_again().filter(|d| geometry(d) == live)
+ }
+ 
+-/// The list of monitors as the viewers are told it: "login" or "new".
++/// The list of monitors as the viewers are told it: "login", "new" or "again" (list_again).
+ pub fn list_told(what: &str, displays: &[DisplayInfo]) {
+     static LISTS: Few = Few::new(LOG_BURST, LOG_EVERY);
+     let all: Vec<String> = displays.iter().map(|d| text(geometry(d))).collect();
+@@ -58,6 +59,15 @@ pub fn list_told_msg(what: &str, msg: &Message) {
+     }
+ }
+ 
++/// For a viewer that asked for a new picture: the list, as the display service tells it. The
++/// viewer's own may be an older one (overtaken on the way, or written over by the login answer in
++/// the app), and an app up to 1.9.4 cannot see that; its refresh puts it right.
++pub fn list_again() -> Option<Message> {
++    let msg = display_service::hjv_list_msg()?;
++    list_told_msg("again", &msg);
++    Some(msg)
++}
++
+ /// The capturer of a monitor was made. Its geometry goes out as try_broadcast_display_changed
+ /// sends one: to the subscribers, and to those that subscribed before the first frame.
+ pub fn run_started(

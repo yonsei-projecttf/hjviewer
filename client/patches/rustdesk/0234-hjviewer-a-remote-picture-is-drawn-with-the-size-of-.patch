@@ -1,0 +1,317 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:39:56 +0900
+Subject: [PATCH 234/259] hjviewer: a remote picture is drawn with the size of
+ its own frame
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+What the user saw: now and then, right after connecting from a phone to a PC with two
+monitors, the remote picture came out as stripes or as layers over each other and stayed so.
+The menu's 새로 고침 and 1.9.4's one refresh by itself did not help; going to the other
+monitor and back did.
+
+Why: the app decoded a frame with the size that its list of monitors gives for the display
+(flutter/lib/models/model.dart, decodeAndUpdate), not with the size of the frame. The list
+and the frames come from the PC on different roads (src/server/connection.rs, tx and
+tx_video) and are handled apart in the app, so when a monitor changes its size while the
+connection opens, the list can be behind the frames, after some orders of messages for good.
+A frame that is larger than the list says is then cut into rows of the wrong length; a
+smaller one cannot be decoded at all. A refresh brings new frames but not a new list, while a
+switch of monitors has the PC say the monitor's place and size again.
+
+What changes: the core keeps the size of the frame that it hands to the app
+(src/flutter.rs RgbaData, src/flutter/hjv_picture.rs) and gives it to Dart as one word by a
+C export next to session_get_rgba, hjv_session_rgba_wh (looked up in native_model.dart;
+AppDelegate.swift keeps the symbol in the iOS app, which links the core statically, as it
+does for session_get_rgba). decodeAndUpdate decodes with it. When the core does not say it
+(the web stand-in, a core without the symbol) or it does not fit the number of bytes (rows
+with padding), the list's size is used as before. Nothing is asked of the PC, so its version
+does not matter.
+
+Left alone: the list. Where it is wrong the picture is whole now, but its zoom and the place
+of a touch still go by the list; the next commit has the list follow the frame. A desktop
+viewer that draws by texture (the default on Windows) does not decode in Dart and is
+unchanged, and so is the generated bridge.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/ios/Runner/AppDelegate.swift     |  1 +
+ flutter/lib/common/hjviewer_picture.dart | 15 +++++++++++++
+ flutter/lib/models/model.dart            | 11 ++++++++--
+ flutter/lib/models/native_model.dart     | 20 ++++++++++++++++++
+ flutter/lib/models/web_model.dart        |  1 +
+ flutter/test/hjviewer_picture_test.dart  | 17 +++++++++++++++
+ src/flutter.rs                           | 16 ++++++++++++++
+ src/flutter/hjv_picture.rs               | 20 ++++++++++++++++++
+ src/hjviewer_picture.rs                  | 27 +++++++++++++++++++++---
+ 9 files changed, 123 insertions(+), 5 deletions(-)
+ create mode 100644 flutter/lib/common/hjviewer_picture.dart
+ create mode 100644 flutter/test/hjviewer_picture_test.dart
+ create mode 100644 src/flutter/hjv_picture.rs
+
+diff --git a/flutter/ios/Runner/AppDelegate.swift b/flutter/ios/Runner/AppDelegate.swift
+index d9333b7..6df3424 100644
+--- a/flutter/ios/Runner/AppDelegate.swift
++++ b/flutter/ios/Runner/AppDelegate.swift
+@@ -15,5 +15,6 @@ import Flutter
+   public func dummyMethodToEnforceBundling() {
+       dummy_method_to_enforce_bundling();
+     session_get_rgba(nil, 0);
++    hjv_session_rgba_wh(nil, 0);
+   }
+ }
+diff --git a/flutter/lib/common/hjviewer_picture.dart b/flutter/lib/common/hjviewer_picture.dart
+new file mode 100644
+index 0000000..b44ae06
+--- /dev/null
++++ b/flutter/lib/common/hjviewer_picture.dart
+@@ -0,0 +1,15 @@
++// HJViewer: a remote picture that is drawn with the size of its own frame.
++//
++// The list of monitors and the frames reach the app on different roads, so the list can be older or
++// newer than the frame on the screen. Up to 1.9.4 a frame was decoded with the size in the list: a
++// larger frame came out as stripes, a smaller one not at all, and only a switch to another monitor
++// and back put it right. From 1.9.5 a frame is decoded with its own size.
++
++/// The size to decode a frame with: its own when the core tells it ([wh] is width << 32 | height,
++/// 0 when unknown) and it fits the bytes, else the list's as before 1.9.5. The third value says
++/// whether it is the frame's own.
++(int, int, bool) hjvPictureSize(int wh, int bytes, int listW, int listH) {
++  final w = wh >> 32, h = wh & 0xffffffff;
++  if (w > 0 && h > 0 && w * h * 4 == bytes) return (w, h, true);
++  return (listW, listH, false);
++}
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index c1517fa..e9767dc 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -43,6 +43,7 @@ import '../common/hjviewer_access.dart';
+ import '../common/hjviewer_account.dart';
+ import '../common/hjviewer_dual_ui.dart';
+ import '../common/hjviewer_end_lock_ui.dart';
++import '../common/hjviewer_picture.dart';
+ import '../utils/image.dart' as img;
+ import '../common/widgets/dialog.dart';
+ import 'input_model.dart';
+@@ -2005,10 +2006,16 @@ class ImageModel with ChangeNotifier {
+   decodeAndUpdate(int display, Uint8List rgba) async {
+     final pid = parent.target?.id;
+     final rect = parent.target?.ffiModel.pi.getDisplayRect(display);
++    // HJV: with the frame's own size; with the list's, as before, when the core does not say it
++    final (width, height, _) = hjvPictureSize(
++        platformFFI.hjvRgbaWh(sessionId, display),
++        rgba.length,
++        rect?.width.toInt() ?? 0,
++        rect?.height.toInt() ?? 0);
+     final image = await img.decodeImageFromPixels(
+       rgba,
+-      rect?.width.toInt() ?? 0,
+-      rect?.height.toInt() ?? 0,
++      width,
++      height,
+       isWeb | isWindows | isLinux
+           ? ui.PixelFormat.rgba8888
+           : ui.PixelFormat.bgra8888,
+diff --git a/flutter/lib/models/native_model.dart b/flutter/lib/models/native_model.dart
+index a5307fb..4d91498 100644
+--- a/flutter/lib/models/native_model.dart
++++ b/flutter/lib/models/native_model.dart
+@@ -123,6 +123,19 @@ class PlatformFFI {
+     }
+   }
+ 
++  // HJV: width << 32 | height of the frame getRgba hands out; 0 when the core does not say
++  int Function(Pointer<Utf8>, int)? _hjvSessionRgbaWh;
++  int hjvRgbaWh(SessionID sessionId, int display) {
++    final f = _hjvSessionRgbaWh;
++    if (f == null) return 0;
++    final a = sessionId.toString().toNativeUtf8();
++    try {
++      return f(a, display);
++    } finally {
++      malloc.free(a);
++    }
++  }
++
+   int getRgbaSize(SessionID sessionId, int display) =>
+       _ffiBind.sessionGetRgbaSize(sessionId: sessionId, display: display);
+   void nextRgba(SessionID sessionId, int display) =>
+@@ -153,6 +166,13 @@ class PlatformFFI {
+     debugPrint('initializing FFI $_appType');
+     try {
+       _session_get_rgba = dylib.lookupFunction<F3Dart, F3>("session_get_rgba");
++      try {
++        _hjvSessionRgbaWh = dylib.lookupFunction<
++            Uint64 Function(Pointer<Utf8>, IntPtr),
++            int Function(Pointer<Utf8>, int)>("hjv_session_rgba_wh");
++      } catch (e) {
++        debugPrint('hjv_session_rgba_wh is not in the core: $e');
++      }
+       try {
+         // SYSTEM user failed
+         _dir = (await getApplicationDocumentsDirectory()).path;
+diff --git a/flutter/lib/models/web_model.dart b/flutter/lib/models/web_model.dart
+index 2941fba..fb89e5a 100644
+--- a/flutter/lib/models/web_model.dart
++++ b/flutter/lib/models/web_model.dart
+@@ -130,6 +130,7 @@ class PlatformFFI {
+       _ffiBind.sessionGetRgbaSize(sessionId: sessionId, display: display);
+   void nextRgba(SessionID sessionId, int display) =>
+       _ffiBind.sessionNextRgba(sessionId: sessionId, display: display);
++  int hjvRgbaWh(SessionID sessionId, int display) => 0;
+   void registerPixelbufferTexture(SessionID sessionId, int display, int ptr) =>
+       _ffiBind.sessionRegisterPixelbufferTexture(
+           sessionId: sessionId, display: display, ptr: ptr);
+diff --git a/flutter/test/hjviewer_picture_test.dart b/flutter/test/hjviewer_picture_test.dart
+new file mode 100644
+index 0000000..3d5557c
+--- /dev/null
++++ b/flutter/test/hjviewer_picture_test.dart
+@@ -0,0 +1,17 @@
++import 'package:flutter_hbb/common/hjviewer_picture.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++// A remote picture is drawn with the size of its own frame (1.9.5). Without the bridge.
++
++void main() {
++  test('a frame is decoded with its own size, else with the list\'s as before',
++      () {
++    expect(hjvPictureSize((2560 << 32) | 1440, 2560 * 1440 * 4, 1920, 1080),
++        (2560, 1440, true));
++    // the core does not say it (an older core, the web stand-in)
++    expect(hjvPictureSize(0, 1920 * 1080 * 4, 1920, 1080), (1920, 1080, false));
++    // rows with padding: the bytes do not fit
++    expect(hjvPictureSize((100 << 32) | 50, 128 * 50 * 4, 100, 50),
++        (100, 50, false));
++  });
++}
+diff --git a/src/flutter.rs b/src/flutter.rs
+index 50589dd..d2e5964 100644
+--- a/src/flutter.rs
++++ b/src/flutter.rs
+@@ -29,6 +29,8 @@ use std::{
+     },
+ };
+ 
++mod hjv_picture;
++
+ /// tag "main" for [Desktop Main Page] and [Mobile (Client and Server)] (the mobile don't need multiple windows, only one global event stream is needed)
+ /// tag "cm" only for [Desktop CM Page]
+ pub(crate) const APP_TYPE_MAIN: &str = "main";
+@@ -258,6 +260,7 @@ struct RgbaData {
+     // We must check the `rgba_valid` before reading [rgba].
+     data: Vec<u8>,
+     valid: bool,
++    hjv: crate::hjviewer_picture::Held,
+ }
+ 
+ pub type FlutterRgbaRendererPluginOnRgba = unsafe extern "C" fn(
+@@ -1186,10 +1189,12 @@ impl FlutterHandler {
+             }
+             // Return the rgba buffer to the video handler for reusing allocated rgba buffer.
+             std::mem::swap::<Vec<u8>>(&mut rgba.raw, &mut rgba_data.data);
++            hjv_picture::took(rgba_data, rgba);
+         } else {
+             let mut rgba_data = RgbaData::default();
+             std::mem::swap::<Vec<u8>>(&mut rgba.raw, &mut rgba_data.data);
+             rgba_data.valid = true;
++            hjv_picture::took(&mut rgba_data, rgba);
+             rgba_write_lock.insert(display, rgba_data);
+         }
+         drop(rgba_write_lock);
+@@ -1721,6 +1726,17 @@ pub extern "C" fn session_get_rgba(session_uuid_str: *const char, display: usize
+     std::ptr::null()
+ }
+ 
++/// HJV: width << 32 | height of the frame session_get_rgba hands out, 0 if there is none.
++#[no_mangle]
++pub extern "C" fn hjv_session_rgba_wh(session_uuid_str: *const char, display: usize) -> u64 {
++    if let Ok(session_id) = char_to_session_id(session_uuid_str) {
++        if let Some(s) = sessions::get_session_by_session_id(&session_id) {
++            return hjv_picture::rgba_wh(&s.ui_handler, display);
++        }
++    }
++    0
++}
++
+ pub fn session_next_rgba(session_id: SessionID, display: usize) {
+     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
+         return s.ui_handler.next_rgba(display);
+diff --git a/src/flutter/hjv_picture.rs b/src/flutter/hjv_picture.rs
+new file mode 100644
+index 0000000..d95756e
+--- /dev/null
++++ b/src/flutter/hjv_picture.rs
+@@ -0,0 +1,20 @@
++//! HJViewer: what src/hjviewer_picture.rs needs of the Flutter handler's private parts (1.9.5).
++use super::{FlutterHandler, RgbaData};
++use crate::hjviewer_picture;
++use hbb_common::log;
++
++/// A frame went into RgbaData.data for the app.
++pub(super) fn took(held: &mut RgbaData, rgba: &scrap::ImageRgb) {
++    (held.hjv.w, held.hjv.h) = (rgba.w, rgba.h);
++}
++
++pub(super) fn rgba_wh(handler: &FlutterHandler, display: usize) -> u64 {
++    static SAID: std::sync::Once = std::sync::Once::new();
++    SAID.call_once(|| log::info!("hjv picture: frame sizes go to the app"));
++    handler
++        .display_rgbas
++        .read()
++        .unwrap()
++        .get(&display)
++        .map_or(0, |d| hjviewer_picture::pack_wh(d.hjv.w, d.hjv.h))
++}
+diff --git a/src/hjviewer_picture.rs b/src/hjviewer_picture.rs
+index 8f94cff..95e2ffc 100644
+--- a/src/hjviewer_picture.rs
++++ b/src/hjviewer_picture.rs
+@@ -1,6 +1,6 @@
+-//! HJViewer: a remote picture that is right from its first frame (1.9.5).
+-//! The parts that need nothing of Flutter. The hook in src/client.rs calls them; the tests run
+-//! without the flutter feature.
++//! HJViewer: the viewer draws a frame with the frame's own size (1.9.5).
++//! The parts that need nothing of Flutter. The hooks in src/client.rs and
++//! src/flutter/hjv_picture.rs call them; the tests run without the flutter feature.
+ #![cfg_attr(not(feature = "flutter"), allow(dead_code))]
+ use hbb_common::log;
+ use std::{
+@@ -8,6 +8,21 @@ use std::{
+     time::{Duration, Instant},
+ };
+ 
++/// width << 32 | height, the word hjv_session_rgba_wh hands to Dart; 0 = unknown.
++pub fn pack_wh(w: usize, h: usize) -> u64 {
++    if w == 0 || h == 0 || w > u32::MAX as usize || h > u32::MAX as usize {
++        return 0;
++    }
++    (w as u64) << 32 | h as u64
++}
++
++/// What the app holds of one display: the size of the frame in RgbaData.data.
++#[derive(Default, Clone)]
++pub struct Held {
++    pub w: usize,
++    pub h: usize,
++}
++
+ /// A decoder that has decoded nothing yet (new, or begun anew by a SwitchDisplay) can only begin
+ /// with a key frame. Another frame is not given to it: the queue drops frames until the next key
+ /// frame, and one is asked for. A frame that fails there marks the codec as unsupported for the
+@@ -91,6 +106,12 @@ impl Few {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn hjv_picture_size_word() {
++        assert_eq!(pack_wh(2560, 1440), (2560u64 << 32) | 1440);
++        assert_eq!(pack_wh(0, 1440), 0);
++    }
++
+     #[test]
+     fn hjv_picture_fresh_decoder_waits_for_a_key_frame() {
+         let discard = RwLock::new(false);

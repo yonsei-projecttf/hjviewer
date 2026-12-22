@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 19:04:17 +0900
+Subject: [PATCH 207/259] =?UTF-8?q?hjviewer:=20"=EB=8B=A4=EC=8B=9C=20?=
+ =?UTF-8?q?=EC=97=B0=EA=B2=B0"=20by=20hand=20stops=20the=20retry=20that=20?=
+ =?UTF-8?q?was=20waiting?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+After a lost connection the app retries after 1, 2, 4, 8, 16 ... s. The button "다시 연결"
+connected at once but left that timer running: when it fired, the session that had just come
+back was closed and started once more. Typical after a restart of the PC, when the countdown
+has grown long. reconnect() now cancels the waiting retry.
+
+Not from a pull request: upstream's master has the same lines. A review of
+rustdesk/rustdesk #16960 (closed) named the timer; nothing followed there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/models/model.dart          |  2 +
+ flutter/test/reconnect_timer_test.dart | 82 ++++++++++++++++++++++++++
+ 2 files changed, 84 insertions(+)
+ create mode 100644 flutter/test/reconnect_timer_test.dart
+
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index 7b8de95..d37ba80 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -1129,6 +1129,8 @@ class FfiModel with ChangeNotifier {
+     // Disable relative mouse mode before reconnecting to ensure cursor is released.
+     parent.target?.inputModel.setRelativeMouseMode(false);
+     _cancelPendingMonitorRestore();
++    // A retry that still waits would cut the session this reconnect brings back.
++    _timer?.cancel();
+     bind.sessionReconnect(sessionId: sessionId, forceRelay: forceRelay);
+     clearPermissions();
+     dialogManager.dismissAll();
+diff --git a/flutter/test/reconnect_timer_test.dart b/flutter/test/reconnect_timer_test.dart
+new file mode 100644
+index 0000000..cf2ff2f
+--- /dev/null
++++ b/flutter/test/reconnect_timer_test.dart
+@@ -0,0 +1,82 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_hbb/common.dart';
++import 'package:flutter_hbb/generated_bridge.dart';
++import 'package:flutter_hbb/models/platform_model.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++class _Binding extends Fake implements RustdeskImpl {
++  int reconnects = 0;
++
++  @override
++  String translate(
++          {required String name, required String locale, dynamic hint}) =>
++      name;
++
++  @override
++  String mainGetLocalOption({required String key, dynamic hint}) => '';
++
++  @override
++  String mainGetBuildinOption({required String key, dynamic hint}) => '';
++
++  @override
++  String getLocalFlutterOption({required String k, dynamic hint}) => '';
++
++  @override
++  bool mainIsOptionFixed({required String key, dynamic hint}) => false;
++
++  @override
++  String mainGetOptionSync({required String key, dynamic hint}) => '';
++
++  @override
++  bool isDisableAb({dynamic hint}) => false;
++
++  @override
++  bool isDisableAccount({dynamic hint}) => false;
++
++  @override
++  bool isDisableGroupPanel({dynamic hint}) => false;
++
++  @override
++  String mainGetCommonSync({required String key, dynamic hint}) => '';
++
++  @override
++  Future<void> sessionReconnect(
++      {required SessionID sessionId,
++      required bool forceRelay,
++      dynamic hint}) async {
++    reconnects++;
++  }
++}
++
++void main() {
++  final binding = _Binding();
++  setUpAll(() async {
++    isTest = true;
++    platformFFI.setBindingForTesting(binding);
++    await initGlobalFFI();
++  });
++
++  testWidgets('a reconnect by hand is not followed by the automatic one',
++      (tester) async {
++    await tester.pumpWidget(MaterialApp(
++      navigatorKey: globalKey,
++      home: const Scaffold(),
++    ));
++    final model = gFFI.ffiModel;
++    // the fourth message in a row: its automatic retry comes after 8 s
++    for (var i = 0; i < 4; i++) {
++      await model.showMsgBox(gFFI.sessionId, 'error', 'Connection Error',
++          'Reset by the peer', '', true, gFFI.dialogManager);
++    }
++    await tester.pump();
++    expect(binding.reconnects, 0);
++    // what the button does
++    model.reconnect(gFFI.dialogManager, gFFI.sessionId, false);
++    expect(binding.reconnects, 1);
++    // the session is back; nobody presses anything
++    await tester.pump(const Duration(seconds: 60));
++    expect(binding.reconnects, 1);
++    gFFI.dialogManager.dismissAll();
++    await tester.pump(const Duration(seconds: 1));
++  });
++}

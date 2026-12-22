@@ -1,0 +1,1166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 16:28:27 +0900
+Subject: [PATCH 217/259] hjviewer: an installed PC that nobody logs in on ends
+ its server after five minutes
+
+What was seen: an installed Windows PC on which nobody logs in stays up for
+as long as Windows runs, with its tray icon and its connection to hbbs,
+although hbbs takes no PC without a ticket. The service's server registers
+again every 20 s while it is refused (src/hjviewer_access.rs,
+registration_tick), so each such PC leaves some 3,900 refusals a day in the
+server's log and gains nothing by it. Nothing ever ended it: the service
+(src/platform/windows.rs run_service) starts its --server again whenever
+that is gone.
+
+What changes. The rule and its small state machines are in
+src/hjviewer_idle.rs, tested on Linux; the Windows calls are in
+src/hjviewer_idle/win.rs.
+- The server (--server as SYSTEM, installed, an account build) counts ticks
+  of a second while hbbs refuses it and nothing holds the PC: a binding or
+  a bind request that waits, a ticket, an incoming connection, a window
+  that says it holds (a session to another PC, a login), an update under
+  way. Input while an HJViewer window is in front starts the count over.
+  At 300 it ends itself with an exit code of its own, by TerminateProcess,
+  so that no DLL's clean-up can change the code.
+- The service starts no server after that exit code (launch_server), once
+  it has seen for itself that the registry holds no binding. For Windows it
+  keeps running, so neither UAC nor a restart is needed to come back. It
+  starts one again when a window of the installed HJViewer asks over the
+  service's pipe (the new ipc::Data::HjvIdle, behind the pipe's present
+  checks), and when its loop stood still for more than 40 s: the PC was
+  turned on with Fast Startup, or it woke. No message puts it to sleep.
+- The main window's process (src/core_main.rs, window_starts) runs a thread
+  that wakes the service, tells the server once a second whether the window
+  is used or holds the PC, and closes a window that nobody used once the
+  service sleeps. main_get_common("hjv-idle") gives the screens the seconds
+  left, whether HJViewer had ended before, and that the window must close
+  now; the process ends 10 s after that if the screens did not.
+- A login must bind the PC although the server may just have ended. The
+  window of an installed PC that no login bound no longer hosts by itself
+  while the service runs (no_server, as --no-server does today): the server
+  would end it, and a login there never reached the service. A login's bind
+  request, a ticket for this PC and the eight commands that go through the
+  main pipe (--password, --option and so on) first wake the service and
+  wait for its server, about 10 s (server_there).
+
+A PC bound to an account never ends, whatever hbbs answers: the binding in
+the registry holds it in the server's count and again when the service sees
+the exit code, and a key that could not be read counts as a binding.
+
+Left alone: apps that are only started and not installed (but one started
+on an installed PC that no login bound does not host either), Linux, macOS
+and the phones, builds without accounts, the registration messages and
+their interval. An older service or window does not know HjvIdle and
+ignores it. The tray keeps its icon here; hiding it, and the notice's text,
+are commits of their own, and so are the window's texts: without them it
+closes without a word.
+
+Windows only code: it was type-checked for x86_64-pc-windows-msvc in a
+stand-in crate, not run.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/core_main.rs                 |   4 +
+ src/hjviewer_access.rs           |  26 +-
+ src/hjviewer_access/guest.rs     |   4 +
+ src/hjviewer_account/api.rs      |   4 +
+ src/hjviewer_account/mod.rs      |   2 +
+ src/hjviewer_account/pc.rs       |  29 +++
+ src/hjviewer_account/pc/tests.rs |  11 +
+ src/hjviewer_idle.rs             | 179 +++++++++++++
+ src/hjviewer_idle/tests.rs       | 172 +++++++++++++
+ src/hjviewer_idle/win.rs         | 418 +++++++++++++++++++++++++++++++
+ src/hjviewer_update/mod.rs       |   7 +
+ src/ipc.rs                       |   8 +
+ src/lib.rs                       |   2 +
+ src/platform/windows.rs          |   8 +
+ src/rendezvous_mediator.rs       |   2 +
+ 15 files changed, 875 insertions(+), 1 deletion(-)
+ create mode 100644 src/hjviewer_idle.rs
+ create mode 100644 src/hjviewer_idle/tests.rs
+ create mode 100644 src/hjviewer_idle/win.rs
+
+diff --git a/src/core_main.rs b/src/core_main.rs
+index 609b575..3ad0d61 100644
+--- a/src/core_main.rs
++++ b/src/core_main.rs
+@@ -84,6 +84,10 @@ pub fn core_main() -> Option<Vec<String>> {
+     if crate::hjviewer_e2e::handle_args(&args) {
+         return None;
+     }
++    #[cfg(windows)]
++    if crate::hjviewer_idle::window_starts(&args, _is_flutter_invoke_new_connection) {
++        no_server = true;
++    }
+     #[cfg(any(target_os = "linux", target_os = "windows"))]
+     if args.is_empty() {
+         #[cfg(target_os = "linux")]
+diff --git a/src/hjviewer_access.rs b/src/hjviewer_access.rs
+index 17ffa9f..d281088 100644
+--- a/src/hjviewer_access.rs
++++ b/src/hjviewer_access.rs
+@@ -242,7 +242,7 @@ fn active() -> bool {
+     *ACTIVE.get_or_init(crate::hjviewer_account::enabled)
+ }
+ 
+-fn logged_in() -> bool {
++pub(crate) fn logged_in() -> bool {
+     !LocalConfig::get_option("access_token").is_empty()
+ }
+ 
+@@ -430,6 +430,21 @@ pub(crate) fn registration_tick(refused: bool) -> bool {
+     }
+ }
+ 
++/// The idle exit (hjviewer_idle): whether this PC has a ticket that holds now, as
++/// `registration_tick` chooses it.
++#[cfg_attr(not(windows), allow(dead_code))]
++pub(crate) fn pc_has_ticket() -> bool {
++    let account = login_ticket();
++    let memory = memory();
++    pc_choice(
++        memory.bound.as_ref(),
++        memory.guest_pc.as_ref(),
++        account.as_ref(),
++        unix_now(),
++    )
++    .is_some()
++}
++
+ /// The answer to a RegisterPk (rendezvous_mediator): whether hbbs took it, for the screens.
+ #[cfg(not(target_os = "ios"))]
+ pub(crate) fn registration_answered(taken: bool) {
+@@ -857,6 +872,10 @@ pub(crate) fn get_common(key: &str) -> Option<String> {
+     if !active() {
+         return None;
+     }
++    #[cfg(windows)]
++    if key == crate::hjviewer_idle::KEY {
++        return Some(crate::hjviewer_idle::window_state());
++    }
+     if key == LOGIN_ENDED {
+         let refused = *REFUSED_LOGIN.lock().unwrap_or_else(|e| e.into_inner());
+         let ended = login_refused(refused.as_ref(), &LocalConfig::get_option("access_token"));
+@@ -883,6 +902,11 @@ pub(crate) fn set_common(key: &str, value: &str) -> bool {
+     if !active() {
+         return false;
+     }
++    #[cfg(windows)]
++    if key == crate::hjviewer_idle::KEY {
++        crate::hjviewer_idle::window_says(value);
++        return true;
++    }
+     if key != "hjv-access-refresh" {
+         return guest::set_common(key, value);
+     }
+diff --git a/src/hjviewer_access/guest.rs b/src/hjviewer_access/guest.rs
+index cfa4a43..c4dc2b9 100644
+--- a/src/hjviewer_access/guest.rs
++++ b/src/hjviewer_access/guest.rs
+@@ -512,6 +512,10 @@ fn holds_staff(answer: &Value, pinned: &[(u32, [u8; 32])], device: &Device, now:
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
+ fn this_pc(password: &str, secret: Secret) -> Result<(u64, bool), Failure> {
+     let device = device().ok_or(Failure::Config)?;
++    #[cfg(windows)]
++    if !crate::hjviewer_idle::server_there() {
++        return Err(Failure::Network);
++    }
+     let answer = exchange("pc", &device.id, password, Some(&device), secret)?;
+     let now = super::unix_now();
+     let Some(held) = Held::issued(&answer, now).filter(Held::registers) else {
+diff --git a/src/hjviewer_account/api.rs b/src/hjviewer_account/api.rs
+index d1cf162..7fa7764 100644
+--- a/src/hjviewer_account/api.rs
++++ b/src/hjviewer_account/api.rs
+@@ -277,6 +277,10 @@ impl Env for App {
+     fn write_service_options(&self, change: &dyn Fn(&mut HashMap<String, String>)) {
+         #[cfg(not(any(target_os = "android", target_os = "ios")))]
+         {
++            #[cfg(windows)]
++            if !crate::hjviewer_idle::server_there() {
++                log::warn!("account: the service's server did not come to take its options");
++            }
+             // the IPC calls start a runtime of their own, so they run off the caller's thread,
+             // which may be on one; the options come from the service, not this process's copy
+             let Ok(mut options) = std::thread::spawn(crate::ipc::get_options).join() else {
+diff --git a/src/hjviewer_account/mod.rs b/src/hjviewer_account/mod.rs
+index 68be295..92889dd 100644
+--- a/src/hjviewer_account/mod.rs
++++ b/src/hjviewer_account/mod.rs
+@@ -53,6 +53,8 @@ pub(crate) use pc::uninstall_command;
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
+ pub(crate) use pc::write_private;
+ pub(crate) use pc::{key_login, pc_capable, start_pc_sync};
++#[cfg(windows)]
++pub(crate) use pc::{pc_binding_asked, pc_bound};
+ #[cfg(feature = "hjv-e2e")]
+ pub(crate) use support::{e2e_keep_support_pc, e2e_make as e2e_support_code};
+ 
+diff --git a/src/hjviewer_account/pc.rs b/src/hjviewer_account/pc.rs
+index 7a512e5..40a3689 100644
+--- a/src/hjviewer_account/pc.rs
++++ b/src/hjviewer_account/pc.rs
+@@ -128,6 +128,30 @@ pub(crate) fn start_pc_sync() {
+     });
+ }
+ 
++/// The idle exit (hjviewer_idle): whether a login bound this PC, as the service keeps it. Users
++/// can read that place too, so a window's process may ask.
++#[cfg(windows)]
++pub(crate) fn pc_bound() -> bool {
++    holds_binding(registry::read(BINDING))
++}
++
++/// Only an answer that there is no binding counts as none: a key that could not be read must not
++/// make a bound PC end.
++#[cfg(any(windows, test))]
++fn holds_binding(read: std::io::Result<String>) -> bool {
++    match read {
++        Ok(binding) => !binding.is_empty(),
++        Err(err) => err.kind() != std::io::ErrorKind::NotFound,
++    }
++}
++
++/// The idle exit: whether a login's bind request waits in this process's options for the sync
++/// task.
++#[cfg_attr(not(windows), allow(dead_code))]
++pub(crate) fn pc_binding_asked() -> bool {
++    !Config::get_option(BIND_REQ).is_empty()
++}
++
+ /// A proof this PC received, in the order of design 3-5 after the failure check: the permanent
+ /// password must be one this PC takes (`permanent_ok`), the channel secured, the binding present
+ /// and not off, then `check_key_login` against the list of that binding, with one sync now when
+@@ -420,6 +444,11 @@ mod registry {
+         RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(KEY, rights)
+     }
+ 
++    /// As `get`, with the error when there is no value to give.
++    pub(super) fn read(name: &str) -> std::io::Result<String> {
++        open(KEY_READ)?.get_value(name)
++    }
++
+     impl super::Store for Registry {
+         fn exists(&self) -> bool {
+             open(KEY_READ).is_ok()
+diff --git a/src/hjviewer_account/pc/tests.rs b/src/hjviewer_account/pc/tests.rs
+index 22ec6ff..d155e1a 100644
+--- a/src/hjviewer_account/pc/tests.rs
++++ b/src/hjviewer_account/pc/tests.rs
+@@ -521,6 +521,17 @@ fn a_removed_key_stays_removed() {
+     cleanup(&["removed"]);
+ }
+ 
++#[test]
++fn only_a_missing_binding_leaves_a_pc_to_the_idle_exit() {
++    use std::io::{Error, ErrorKind};
++    assert!(holds_binding(Ok(ID.to_owned())));
++    // never bound, or logged out
++    assert!(!holds_binding(Err(Error::from(ErrorKind::NotFound))));
++    assert!(!holds_binding(Ok(String::new())));
++    // a key that could not be read says nothing: the PC may be bound
++    assert!(holds_binding(Err(Error::from(ErrorKind::PermissionDenied))));
++}
++
+ #[test]
+ fn off_holds_until_a_later_login() {
+     let _ = hbb_common::sodiumoxide::init();
+diff --git a/src/hjviewer_idle.rs b/src/hjviewer_idle.rs
+new file mode 100644
+index 0000000..5a047a6
+--- /dev/null
++++ b/src/hjviewer_idle.rs
+@@ -0,0 +1,179 @@
++//! The idle exit of an installed Windows PC (the hjviewer repository's docs/access-tickets.md
++//! 5-3): a PC that hbbs refuses, that no account and no ticket holds and whose HJViewer nobody
++//! uses ends its server after END seconds. The service stays, launches no server and waits for
++//! HJViewer to be opened, for the PC to be turned on or for it to wake. The rule and the small
++//! state machines are here, where the tests of every platform reach them; win makes the Windows
++//! calls.
++
++// Off Windows only the tests use this module.
++#![cfg_attr(not(windows), allow(dead_code))]
++
++#[cfg(windows)]
++mod win;
++#[cfg(windows)]
++pub(crate) use win::{
++    reported, server_there, service_asked, service_asleep, service_pass, service_turn, start_watch,
++    window_says, window_starts, window_state,
++};
++
++/// main_get_common / main_set_common key of the window's side.
++pub(crate) const KEY: &str = "hjv-idle";
++/// Seconds without a hold and without use after which the server ends.
++pub(crate) const END: u64 = 300;
++/// The server's exit code that tells the service to sleep ("HJID").
++pub(crate) const EXIT: i32 = 0x484A_4944;
++/// The service's loop stood still for longer than this: the PC was off ("shut down" with Fast
++/// Startup keeps the service's memory) or asleep. Longer than the half minute for which Modern
++/// Standby is said to hold a service back.
++const PAUSE: u64 = 40;
++/// A window that was used within this many seconds wakes a sleeping service instead of ending
++/// with it. Far below END: the window and the server count their seconds apart, and a window
++/// that nobody used hears of the end about END seconds after its last use.
++const RECENT: u64 = 60;
++
++/// What the server knows at one tick.
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
++pub(crate) struct Facts {
++    /// hbbs answered this process's last registration with NOT_DEPLOYED
++    pub refused: bool,
++    /// the registry holds a binding, or a login's bind request waits for its answer
++    pub bound: bool,
++    /// a ticket that still holds: a bound PC's, the access password's, a support code's
++    pub ticket: bool,
++    /// a connection into this PC, authorized or not
++    pub incoming: bool,
++    /// a window said a moment ago that it holds: a session to another PC, or a login
++    pub window: bool,
++    /// the service's update is past idle
++    pub update: bool,
++    /// a window reported use since the last tick
++    pub used: bool,
++}
++
++impl Facts {
++    fn held(&self) -> bool {
++        !self.refused || self.bound || self.ticket || self.incoming || self.window || self.update
++    }
++}
++
++/// The server's count towards its end, in ticks of a second: a PC that sleeps makes none, so the
++/// count stands still meanwhile.
++#[derive(Debug, Default)]
++pub(crate) struct Clock {
++    spent: u64,
++}
++
++impl Clock {
++    /// Seconds left; None while something holds the PC. Use starts the count over.
++    pub(crate) fn tick(&mut self, facts: &Facts) -> Option<u64> {
++        if facts.held() {
++            self.spent = 0;
++            return None;
++        }
++        if facts.used {
++            self.spent = 0;
++        }
++        let left = END.saturating_sub(self.spent);
++        self.spent = self.spent.saturating_add(1);
++        Some(left)
++    }
++}
++
++/// The service's side: whether it launches a server.
++#[derive(Debug)]
++pub(crate) struct Service {
++    asleep: bool,
++    /// no window has heard yet that the server had ended by itself
++    untold: bool,
++    seen: u64,
++}
++
++impl Service {
++    pub(crate) const fn new() -> Self {
++        Service {
++            asleep: false,
++            untold: false,
++            seen: 0,
++        }
++    }
++
++    /// Every turn of the service's loop, at now (Unix seconds): true when a pause of the PC (a
++    /// power-on after "shut down", a wake) ends the service's sleep.
++    pub(crate) fn turn(&mut self, now: u64) -> bool {
++        let before = std::mem::replace(&mut self.seen, now);
++        let paused = before != 0 && now > before.saturating_add(PAUSE);
++        paused && std::mem::replace(&mut self.asleep, false)
++    }
++
++    /// The service's server ended with the exit code code: true when the service falls asleep,
++    /// which only the idle exit of a PC that keeps no binding does.
++    pub(crate) fn ended(&mut self, code: u32, bound: bool) -> bool {
++        let sleeps = code == EXIT as u32 && !bound && !self.asleep;
++        if sleeps {
++            self.asleep = true;
++            self.untold = true;
++        }
++        sleeps
++    }
++
++    /// The answer to a word on the service's pipe; None for any other word. "woke" tells the
++    /// first window that asks after an end that there was one, also when the PC was off or
++    /// asleep in between.
++    pub(crate) fn asked(&mut self, word: &str) -> Option<&'static str> {
++        match word {
++            "wake" => {
++                let slept = std::mem::replace(&mut self.asleep, false);
++                let untold = std::mem::replace(&mut self.untold, false);
++                Some(if slept || untold { "woke" } else { "awake" })
++            }
++            "state" if self.asleep => Some("asleep"),
++            "state" => Some("awake"),
++            _ => None,
++        }
++    }
++
++    pub(crate) fn asleep(&self) -> bool {
++        self.asleep
++    }
++}
++
++/// Whether this start of the exe opens the main window or reaches it: no argument, --noinstall
++/// (which core_main.rs drops), a link, or a connection (--connect and its kind).
++pub(crate) fn opens_window(args: &[String], new_connection: bool) -> bool {
++    new_connection
++        || args
++            .first()
++            .map_or(true, |arg| arg == "--noinstall" || !arg.starts_with("--"))
++}
++
++/// Whether this start is a command of core_main.rs that reads or writes through the main pipe.
++pub(crate) fn manages(args: &[String]) -> bool {
++    const COMMANDS: [&str; 8] = [
++        "--password",
++        "--set-unlock-pin",
++        "--get-id",
++        "--set-id",
++        "--config",
++        "--option",
++        "--assign",
++        "--deploy",
++    ];
++    args.first()
++        .is_some_and(|arg| COMMANDS.contains(&arg.as_str()))
++}
++
++/// Whether a window asks the service at this pass without a server's answer (passes count from 1,
++/// about a second each): soon, then seldom, as the service's loop serves one asker at a time; a
++/// window in use every fifth.
++pub(crate) fn asks(passes: u32, used: bool) -> bool {
++    matches!(passes, 1 | 3 | 10) || passes % 60 == 0 || (used && passes % 5 == 0)
++}
++
++/// Whether a window without a server wakes the service (it holds the PC, or was used a moment
++/// ago; idle in passes of a second) instead of ending with a service that sleeps.
++pub(crate) fn stays(holds: bool, idle: u64) -> bool {
++    holds || idle < RECENT
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/src/hjviewer_idle/tests.rs b/src/hjviewer_idle/tests.rs
+new file mode 100644
+index 0000000..1f4a978
+--- /dev/null
++++ b/src/hjviewer_idle/tests.rs
+@@ -0,0 +1,172 @@
++use super::*;
++
++const T0: u64 = 1_800_000_000;
++const REFUSED: Facts = Facts {
++    refused: true,
++    bound: false,
++    ticket: false,
++    incoming: false,
++    window: false,
++    update: false,
++    used: false,
++};
++
++fn args(list: &[&str]) -> Vec<String> {
++    list.iter().map(|arg| arg.to_string()).collect()
++}
++
++#[test]
++fn a_refused_pc_that_nothing_holds_ends_after_five_minutes() {
++    let mut clock = Clock::default();
++    for second in 0..END {
++        assert_eq!(clock.tick(&REFUSED), Some(END - second));
++    }
++    assert_eq!(clock.tick(&REFUSED), Some(0));
++}
++
++#[test]
++fn each_hold_alone_keeps_the_pc_for_good() {
++    let holds = [
++        Facts {
++            refused: false,
++            ..REFUSED
++        },
++        Facts {
++            bound: true,
++            ..REFUSED
++        },
++        Facts {
++            ticket: true,
++            ..REFUSED
++        },
++        Facts {
++            incoming: true,
++            ..REFUSED
++        },
++        Facts {
++            window: true,
++            ..REFUSED
++        },
++        Facts {
++            update: true,
++            ..REFUSED
++        },
++    ];
++    for held in holds {
++        let mut clock = Clock::default();
++        for _ in 0..(3 * END) {
++            assert_eq!(clock.tick(&held), None, "{held:?}");
++        }
++    }
++}
++
++#[test]
++fn use_and_the_end_of_a_hold_start_the_five_minutes_over() {
++    let mut clock = Clock::default();
++    for _ in 0..END {
++        clock.tick(&REFUSED);
++    }
++    let used = Facts {
++        used: true,
++        ..REFUSED
++    };
++    assert_eq!(clock.tick(&used), Some(END));
++    assert_eq!(clock.tick(&REFUSED), Some(END - 1));
++    // an access password's ticket that held for hours ends: five minutes from then
++    let ticket = Facts {
++        ticket: true,
++        ..REFUSED
++    };
++    assert_eq!(clock.tick(&ticket), None);
++    for second in 0..END {
++        assert_eq!(clock.tick(&REFUSED), Some(END - second));
++    }
++    assert_eq!(clock.tick(&REFUSED), Some(0));
++}
++
++#[test]
++fn the_service_sleeps_only_after_the_idle_exit_of_an_unbound_pc() {
++    let mut service = Service::new();
++    // a server that crashed (1), was closed (-1) or was never there (0) is launched again
++    for code in [1, u32::MAX, 0] {
++        assert!(!service.ended(code, false));
++        assert!(!service.asleep());
++    }
++    // a bound PC never sleeps, whatever its server's exit code
++    assert!(!service.ended(EXIT as u32, true));
++    assert!(!service.asleep());
++    assert!(service.ended(EXIT as u32, false));
++    assert!(service.asleep());
++    // asleep, the passes without a server change nothing
++    assert!(!service.ended(0, false));
++    assert!(service.asleep());
++}
++
++#[test]
++fn a_window_wakes_the_service_and_hears_once_that_it_had_ended() {
++    let mut service = Service::new();
++    assert_eq!(service.asked("state"), Some("awake"));
++    assert_eq!(service.asked("wake"), Some("awake"));
++    service.ended(EXIT as u32, false);
++    // a question, and a word the service does not know, wake nothing
++    assert_eq!(service.asked("state"), Some("asleep"));
++    assert_eq!(service.asked("sleep"), None);
++    assert!(service.asleep());
++    assert_eq!(service.asked("wake"), Some("woke"));
++    assert!(!service.asleep());
++    assert_eq!(service.asked("wake"), Some("awake"));
++}
++
++#[test]
++fn a_power_on_or_a_wake_of_the_pc_ends_the_sleep_and_the_next_window_still_hears_of_the_end() {
++    let mut service = Service::new();
++    assert!(!service.turn(T0));
++    service.ended(EXIT as u32, false);
++    for second in 1..120 {
++        assert!(!service.turn(T0 + second));
++    }
++    // a turn that came late (a service held back in standby) and a clock set back are no pause
++    assert!(!service.turn(T0 + 119 + PAUSE));
++    assert!(!service.turn(T0 - 3600));
++    assert!(service.asleep());
++    assert!(service.turn(T0 + 8 * 3600));
++    assert!(!service.asleep());
++    assert_eq!(service.asked("wake"), Some("woke"));
++    assert_eq!(service.asked("wake"), Some("awake"));
++    // awake, a pause changes nothing
++    assert!(!service.turn(T0 + 16 * 3600));
++    assert!(!service.asleep());
++}
++
++#[test]
++fn only_a_start_for_the_window_wakes_and_a_window_stays_while_it_holds_or_was_used() {
++    assert!(opens_window(&args(&[]), false));
++    assert!(opens_window(&args(&["--noinstall"]), false));
++    assert!(opens_window(&args(&["hjviewer://hjv-gate/login"]), false));
++    assert!(opens_window(&args(&["--connect", "123456789"]), true));
++    for other in [
++        "--tray",
++        "--server",
++        "--service",
++        "--cm",
++        "--install",
++        "--password",
++    ] {
++        assert!(!opens_window(&args(&[other]), false), "{other}");
++    }
++    // the commands that go through the main pipe wake too, and nothing else that starts with --
++    assert!(manages(&args(&["--password", "x"])));
++    assert!(manages(&args(&["--option", "key"])));
++    for other in [
++        &[][..],
++        &["--tray"],
++        &["--server"],
++        &["hjviewer://hjv-gate/login"],
++    ] {
++        assert!(!manages(&args(other)), "{other:?}");
++    }
++    assert!(stays(true, 10 * END));
++    assert!(stays(false, 0));
++    // the window of a PC that ended had no use for about END seconds
++    assert!(!stays(false, END - 10));
++}
+diff --git a/src/hjviewer_idle/win.rs b/src/hjviewer_idle/win.rs
+new file mode 100644
+index 0000000..a9e317e
+--- /dev/null
++++ b/src/hjviewer_idle/win.rs
+@@ -0,0 +1,418 @@
++//! The Windows calls of the idle exit: the threads, the pipes and the input of the Windows
++//! session around the rule of the parent module.
++
++use super::{asks, manages, opens_window, stays, Clock, Facts, Service, END, EXIT};
++use crate::ipc::{self, Data};
++use hbb_common::{
++    log,
++    tokio::{
++        self,
++        io::{AsyncRead, AsyncWrite},
++    },
++};
++use serde_json::{json, Value};
++use std::{
++    sync::{
++        atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::SeqCst},
++        Mutex, MutexGuard, Once, OnceLock,
++    },
++    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
++};
++
++/// Ticks for which a window's word that it holds counts in the server.
++const FRESH: u32 = 10;
++/// How long a hand-over to the server waits for the server it woke.
++const REACH: Duration = Duration::from_secs(10);
++/// How long the Flutter side gets to close the window before the process ends by itself.
++const GONE_GRACE: f32 = 10.;
++
++/// Only the installed HJViewer of an account build talks to the service about its sleep, not a
++/// copy that was only started on a PC that also has one installed (as hjviewer_update's win.rs).
++fn installed_here() -> bool {
++    static HERE: OnceLock<bool> = OnceLock::new();
++    *HERE.get_or_init(|| {
++        crate::hjviewer_account::enabled()
++            && crate::platform::is_installed()
++            && crate::platform::is_cur_exe_the_installed()
++    })
++}
++
++/// A word to the service and its answer; None without a service that serves this session and
++/// knows the word (none installed, an older one, another Windows session).
++async fn ask(word: &str) -> Option<String> {
++    let mut stream = ipc::connect_service(1000).await.ok()?;
++    hbb_common::timeout(1000, stream.send(&Data::HjvIdle(word.to_owned())))
++        .await
++        .ok()?
++        .ok()?;
++    match stream.next_timeout(1500).await {
++        Ok(Some(Data::HjvIdle(answer))) => Some(answer),
++        _ => None,
++    }
++}
++
++/// Wakes the service, or only asks one that is awake. Some(true) when its server had ended by
++/// itself and no window had heard so yet, which this process's window then tells; None
++/// without an answer.
++async fn wake() -> Option<bool> {
++    let woke = ask("wake").await? == "woke";
++    if woke {
++        WOKE.store(true, SeqCst);
++    }
++    Some(woke)
++}
++
++/// A report on the main pipe and the seconds left from its answer (-1 while nothing counts);
++/// None when no server that knows the report answers.
++async fn report<T>(pipe: &mut ipc::ConnectionTmpl<T>, active: bool, holds: bool) -> Option<i64>
++where
++    T: AsyncRead + AsyncWrite + Unpin,
++{
++    let report = json!({ "active": active, "holds": holds }).to_string();
++    hbb_common::timeout(1000, pipe.send(&Data::HjvIdle(report)))
++        .await
++        .ok()?
++        .ok()?;
++    match pipe.next_timeout(1000).await {
++        Ok(Some(Data::HjvIdle(answer))) => {
++            serde_json::from_str::<Value>(&answer).ok()?["left"].as_i64()
++        }
++        _ => None,
++    }
++}
++
++// ---- the service (--service) ----
++
++static SERVICE: Mutex<Service> = Mutex::new(Service::new());
++
++fn service() -> MutexGuard<'static, Service> {
++    SERVICE.lock().unwrap_or_else(|e| e.into_inner())
++}
++
++/// platform/windows.rs launch_server: a sleeping service launches no server.
++pub(crate) fn service_asleep() -> bool {
++    service().asleep()
++}
++
++/// platform/windows.rs run_service, every turn of its loop: a PC that was off or asleep gets a
++/// server again.
++pub(crate) fn service_turn() {
++    let now = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map_or(0, |d| d.as_secs());
++    let woke = service().turn(now);
++    if woke {
++        log::info!("idle: this PC was off or asleep: the server starts again");
++    }
++}
++
++/// platform/windows.rs run_service, each pass that finds no running server; exit_code is 0
++/// unless a server just ended.
++pub(crate) fn service_pass(exit_code: u32) {
++    if exit_code != EXIT as u32 {
++        return;
++    }
++    let bound = crate::hjviewer_account::pc_bound();
++    let slept = service().ended(exit_code, bound);
++    if slept {
++        log::info!(
++            "idle: the server ended itself: none until HJViewer is opened or this PC is turned on or wakes"
++        );
++    }
++}
++
++/// platform/windows.rs run_service: a word on the service's pipe, answered on the same
++/// connection.
++pub(crate) async fn service_asked(word: &str, stream: &mut ipc::Connection) {
++    let answer = service().asked(word);
++    let Some(answer) = answer else {
++        return;
++    };
++    if answer == "woke" {
++        log::info!("idle: HJViewer was opened after the server had ended itself");
++    }
++    let sent = hbb_common::timeout(1000, stream.send(&Data::HjvIdle(answer.to_owned()))).await;
++    if matches!(sent, Ok(Ok(()))) {
++        // the asker reads the answer before this end of the pipe closes
++        stream.next_timeout(300).await.ok();
++    }
++}
++
++// ---- the server (--server of the installed service) ----
++
++static WATCHING: AtomicBool = AtomicBool::new(false);
++/// seconds left as the last tick found them, -1 while nothing counts
++static LEFT: AtomicI64 = AtomicI64::new(-1);
++/// ticks for which the last word of a window that holds still counts
++static HELD: AtomicU32 = AtomicU32::new(0);
++static USED: AtomicBool = AtomicBool::new(false);
++
++/// rendezvous_mediator.rs start_all, beside the service's other threads; nothing in any other
++/// process.
++pub(crate) fn start_watch() {
++    static START: Once = Once::new();
++    let service = crate::hjviewer_account::enabled()
++        && crate::is_server()
++        && crate::platform::is_installed()
++        && crate::platform::is_root();
++    if !service {
++        return;
++    }
++    START.call_once(|| {
++        let spawned = std::thread::Builder::new()
++            .name("hjv-idle".to_owned())
++            .spawn(watch);
++        match spawned {
++            Ok(_) => WATCHING.store(true, SeqCst),
++            Err(e) => log::error!("idle: the watching thread did not start: {e}"),
++        }
++    });
++}
++
++fn watch() {
++    let mut clock = Clock::default();
++    loop {
++        std::thread::sleep(Duration::from_secs(1));
++        let left = clock.tick(&facts());
++        if left == Some(0) {
++            log::info!(
++                "idle: refused, unbound and unused for {END} s: ending until HJViewer is opened or this PC is turned on or wakes"
++            );
++            log::logger().flush();
++            end();
++        }
++        LEFT.store(left.map_or(-1, |left| left as i64), SeqCst);
++    }
++}
++
++fn facts() -> Facts {
++    let used = USED.swap(false, SeqCst);
++    let window = HELD
++        .fetch_update(SeqCst, SeqCst, |held| held.checked_sub(1))
++        .is_ok();
++    if !crate::rendezvous_mediator::NEEDS_DEPLOY.load(SeqCst) {
++        return Facts {
++            used,
++            ..Default::default()
++        };
++    }
++    Facts {
++        refused: true,
++        // the request first: the sync writes the binding before it clears the request
++        bound: crate::hjviewer_account::pc_binding_asked() || crate::hjviewer_account::pc_bound(),
++        ticket: crate::hjviewer_access::pc_has_ticket(),
++        incoming: !crate::Connection::alive_conns().is_empty(),
++        window,
++        update: crate::hjviewer_update::service_busy(),
++        used,
++    }
++}
++
++/// Ends this process with EXIT whatever a DLL does when it is unloaded: the service sleeps on
++/// that exit code alone. The rule ends only a server without connections, so nothing is left
++/// to clean up.
++fn end() -> ! {
++    use winapi::um::processthreadsapi::{GetCurrentProcess, TerminateProcess};
++    unsafe {
++        TerminateProcess(GetCurrentProcess(), EXIT as u32);
++    }
++    std::process::exit(EXIT)
++}
++
++/// ipc.rs handle, Data::HjvIdle on the main pipe: a window's report and the answer to it,
++/// `{"left":-1}` from a process that does not watch.
++pub(crate) fn reported(report: &str) -> String {
++    if WATCHING.load(SeqCst) {
++        let report: Value = serde_json::from_str(report).unwrap_or_default();
++        if report["holds"].as_bool().unwrap_or(false) {
++            HELD.store(FRESH, SeqCst);
++        }
++        if report["active"].as_bool().unwrap_or(false) {
++            USED.store(true, SeqCst);
++            // the next tick starts the count over; the window hears so now
++            let _ = LEFT.fetch_update(SeqCst, SeqCst, |left| (left >= 0).then_some(END as i64));
++        }
++    }
++    json!({ "left": LEFT.load(SeqCst) }).to_string()
++}
++
++// ---- the main window's process ----
++
++static WOKE: AtomicBool = AtomicBool::new(false);
++static GONE: AtomicBool = AtomicBool::new(false);
++static STAY: AtomicBool = AtomicBool::new(false);
++/// the server's last answer, -1 without one
++static LEFT_SEEN: AtomicI64 = AtomicI64::new(-1);
++
++/// core_main.rs, before the tray and the window start. A command that goes through the main
++/// pipe first has a sleeping service woken. A start that opens the main window starts the
++/// thread that reports to the server and wakes the service; true when that window must wait
++/// for the service's server and not host by itself, as the server would end it: on an
++/// installed PC that no login bound, while the service runs.
++pub(crate) fn window_starts(args: &[String], new_connection: bool) -> bool {
++    if !crate::hjviewer_account::enabled() {
++        return false;
++    }
++    if manages(args) {
++        server_there();
++        return false;
++    }
++    if !opens_window(args, new_connection) {
++        return false;
++    }
++    if installed_here() {
++        let spawned = std::thread::Builder::new()
++            .name("hjv-idle-window".to_owned())
++            .spawn(window);
++        if let Err(e) = spawned {
++            log::error!("idle: the window's thread did not start: {e}");
++        }
++    }
++    crate::platform::is_installed()
++        && crate::platform::is_self_service_running()
++        && !crate::hjviewer_account::pc_bound()
++}
++
++/// The life of the main window's process. First a word to the service: one that sleeps wakes
++/// before the window looks for its server, and one whose server had ended by itself says so
++/// once. Then one pass a second: a server that answers gets this window's use and whether it
++/// holds the PC, and says how long is left. Without one the service is asked now and then: a
++/// window that holds or was used a moment ago wakes it, any other ends with a service that
++/// sleeps.
++#[tokio::main(flavor = "current_thread")]
++async fn window() {
++    wake().await;
++    let mut pipe = None;
++    let mut mark = 0;
++    // opening HJViewer is use
++    let mut active = true;
++    let mut idle = 0u64;
++    let mut absent = 0u32;
++    loop {
++        if used(&mut mark) {
++            active = true;
++            idle = 0;
++        } else {
++            idle = idle.saturating_add(1);
++        }
++        let holds = holds();
++        if pipe.is_none() {
++            pipe = ipc::connect(1000, "").await.ok();
++        }
++        let left = match pipe.as_mut() {
++            Some(pipe) => report(pipe, active, holds).await,
++            None => None,
++        };
++        LEFT_SEEN.store(left.unwrap_or(-1), SeqCst);
++        if left.is_some() {
++            active = false;
++            absent = 0;
++        } else {
++            pipe = None;
++            absent = absent.saturating_add(1);
++            if asks(absent, active) {
++                active = false;
++                if stays(holds, idle) {
++                    wake().await;
++                } else if ask("state").await.as_deref() == Some("asleep") {
++                    GONE.store(true, SeqCst);
++                    hbb_common::sleep(GONE_GRACE).await;
++                    std::process::exit(0);
++                }
++            }
++        }
++        hbb_common::sleep(1.).await;
++    }
++}
++
++/// What holds the PC from this window: a session to another PC, or a login.
++fn holds() -> bool {
++    #[cfg(feature = "flutter")]
++    if !crate::flutter::sessions::get_sessions().is_empty() {
++        return true;
++    }
++    crate::hjviewer_access::logged_in()
++}
++
++/// Whether HJViewer was used since the last look: this Windows session had input while a
++/// window of this process was in front, or a dialog of the main window is open (STAY). mark is
++/// the tick of the last input, of which only whether it moved is looked at, never what was
++/// typed or where. A tick that cannot be read counts as moved: such a PC is not ended under a
++/// window in front.
++fn used(mark: &mut u32) -> bool {
++    use winapi::um::{
++        processthreadsapi::GetCurrentProcessId,
++        winuser::{GetForegroundWindow, GetLastInputInfo, GetWindowThreadProcessId, LASTINPUTINFO},
++    };
++    let mut info = LASTINPUTINFO {
++        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
++        dwTime: 0,
++    };
++    let mut pid = 0;
++    let (moved, front) = unsafe {
++        let moved =
++            GetLastInputInfo(&mut info) == 0 || std::mem::replace(mark, info.dwTime) != info.dwTime;
++        let front = GetForegroundWindow();
++        let front = !front.is_null()
++            && GetWindowThreadProcessId(front, &mut pid) != 0
++            && pid == GetCurrentProcessId();
++        (moved, front)
++    };
++    let stay = STAY.swap(false, SeqCst);
++    (moved && front) || stay
++}
++
++/// hjviewer_access.rs get_common(KEY): what the main window shows.
++pub(crate) fn window_state() -> String {
++    json!({
++        "left": LEFT_SEEN.load(SeqCst),
++        "woke": WOKE.load(SeqCst),
++        "gone": GONE.load(SeqCst),
++    })
++    .to_string()
++}
++
++/// hjviewer_access.rs set_common(KEY, "stay"): a dialog of the main window is open.
++pub(crate) fn window_says(word: &str) {
++    if word == "stay" {
++        STAY.store(true, SeqCst);
++    }
++}
++
++/// Before something goes to the server over the main pipe (a login's request in
++/// hjviewer_account's write_service_options, a ticket in hjviewer_access's this_pc, a command
++/// of core_main.rs): whether the server is there, after waking a sleeping service and waiting
++/// REACH at most for its server. True at once where no service of this HJViewer can sleep.
++pub(crate) fn server_there() -> bool {
++    if !installed_here() {
++        return true;
++    }
++    // reach starts a runtime of its own, and the caller may be on one
++    std::thread::spawn(reach).join().unwrap_or(false)
++}
++
++#[tokio::main(flavor = "current_thread")]
++async fn reach() -> bool {
++    let until = Instant::now() + REACH;
++    let mut looks = 0u32;
++    loop {
++        if let Ok(mut pipe) = ipc::connect(1000, "").await {
++            // what comes next is use: the five minutes start over
++            report(&mut pipe, true, false).await;
++            return true;
++        }
++        // again every couple of seconds: a service about to sleep answers "awake" once more
++        if looks % 8 == 0 {
++            let answered = wake().await.is_some();
++            if !answered && looks == 0 {
++                // no service that serves this session: nothing to wait for
++                return false;
++            }
++        }
++        if Instant::now() >= until {
++            return false;
++        }
++        looks += 1;
++        hbb_common::sleep(0.25).await;
++    }
++}
+diff --git a/src/hjviewer_update/mod.rs b/src/hjviewer_update/mod.rs
+index 4a9b7a4..c67f0fb 100644
+--- a/src/hjviewer_update/mod.rs
++++ b/src/hjviewer_update/mod.rs
+@@ -655,6 +655,13 @@ pub(crate) fn start_service_checks() {
+     }
+ }
+ 
++/// The idle exit (hjviewer_idle): whether the service's update is doing something now.
++#[cfg_attr(not(windows), allow(dead_code))]
++pub(crate) fn service_busy() -> bool {
++    serde_json::from_str::<install_plan::Shown>(&Config::get_option(install_plan::JOB))
++        .is_ok_and(|shown| !matches!(shown.phase.as_str(), "" | "idle" | "error"))
++}
++
+ /// The fixed value of upstream's "allow-auto-update" in a pinned build: on where this module
+ /// updates the PC, which shows as a ticked, locked box in the settings of an installed Windows
+ /// PC. Upstream's own updater stays shut either way (updater.rs, common.rs).
+diff --git a/src/ipc.rs b/src/ipc.rs
+index 1e06b96..9c60f7c 100644
+--- a/src/ipc.rs
++++ b/src/ipc.rs
+@@ -597,6 +597,9 @@ pub enum Data {
+     HjvGuestPc(String),
+     /// Server -> CM: the controller of this connection reports that it records, or stopped.
+     HjvPeerRecording(bool),
++    /// The idle exit of an installed Windows PC (hjviewer_idle): a word and its answer on the
++    /// service's pipe, a window's report and the seconds left on the main pipe.
++    HjvIdle(String),
+ }
+ 
+ /// The default for a `hot_measured` that is not on the wire at all; see the field's docs.
+@@ -1343,6 +1346,11 @@ async fn handle(data: Data, stream: &mut Connection) {
+             );
+         }
+         Data::HjvGuestPc(value) => crate::hjviewer_access::guest_pc_from_ipc(&value),
++        #[cfg(windows)]
++        Data::HjvIdle(report) => {
++            let answer = crate::hjviewer_idle::reported(&report);
++            allow_err!(stream.send(&Data::HjvIdle(answer)).await);
++        }
+         _ => {}
+     };
+ }
+diff --git a/src/lib.rs b/src/lib.rs
+index 5a47d8c..d8e8073 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -48,6 +48,8 @@ mod hjviewer;
+ mod hjviewer_access;
+ mod hjviewer_account;
+ mod hjviewer_cm;
++#[cfg(any(windows, test))]
++mod hjviewer_idle;
+ mod hjviewer_incoming;
+ mod hjviewer_ready;
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
+diff --git a/src/platform/windows.rs b/src/platform/windows.rs
+index 90a394e..2ea2130 100644
+--- a/src/platform/windows.rs
++++ b/src/platform/windows.rs
+@@ -702,6 +702,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
+     let mut incoming = ipc::new_listener(crate::POSTFIX_SERVICE).await?;
+     let mut stored_usid = None;
+     loop {
++        crate::hjviewer_idle::service_turn();
+         let sids: Vec<_> = get_available_sessions(false)
+             .iter()
+             .map(|e| e.sid)
+@@ -755,6 +756,9 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
+                                     }
+                                 }
+                             }
++                            ipc::Data::HjvIdle(word) => {
++                                crate::hjviewer_idle::service_asked(&word, &mut stream).await;
++                            }
+                             _ => {}
+                         }
+                     }
+@@ -784,6 +788,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
+                             && exit_code != STILL_ACTIVE
+                             && CloseHandle(h_process) == TRUE)
+                     {
++                        crate::hjviewer_idle::service_pass(exit_code);
+                         match launch_server(session_id, !close_sent).await {
+                             Ok(ptr) => {
+                                 h_process = ptr;
+@@ -817,6 +822,9 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
+ }
+ 
+ async fn launch_server(session_id: DWORD, close_first: bool) -> ResultType<HANDLE> {
++    if crate::hjviewer_idle::service_asleep() {
++        return Ok(NULL);
++    }
+     if close_first {
+         // in case started some elsewhere
+         send_close_async("").await.ok();
+diff --git a/src/rendezvous_mediator.rs b/src/rendezvous_mediator.rs
+index e88bbdd..2388e79 100644
+--- a/src/rendezvous_mediator.rs
++++ b/src/rendezvous_mediator.rs
+@@ -311,6 +311,8 @@ impl RendezvousMediator {
+         crate::hjviewer_account::start_pc_sync();
+         crate::hjviewer_update::start_service_checks();
+         #[cfg(target_os = "windows")]
++        crate::hjviewer_idle::start_watch();
++        #[cfg(target_os = "windows")]
+         if crate::platform::is_installed() && crate::is_server() {
+             crate::updater::start_auto_update();
+         }

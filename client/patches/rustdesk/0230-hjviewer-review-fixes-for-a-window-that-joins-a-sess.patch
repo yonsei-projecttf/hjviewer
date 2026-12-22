@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 23:18:20 +0900
+Subject: [PATCH 230/259] hjviewer: review fixes for a window that joins a
+ session while the first one closes
+
+Closing a session in the moment its second window opened could leave the PC connected without a
+window that could end it. The PC went on capturing its screen and sending it until the viewer app
+was quit.
+
+A window that joins a session is added to it first and starts a little later. When the first
+window left the session in between, session_start_ (src/flutter.rs) found one window without an
+event stream, took it for a new session and started a second connection on it. That connection
+took over the session's channel, and nothing could close the first one any more. A window that
+joins has its displays before it starts (insert_peer_session_id), a new connection has none, and
+session_start_ now tells the two apart by that.
+
+With this alone the second window would have stayed black, with the connection behind it: it asks
+the first one for what it knows of the PC (FFI.start in flutter/lib/models/model.dart), and
+nobody answers. Without an answer it now closes a second later (hjvDualOnAsked in
+flutter/lib/common/hjviewer_dual_ui.dart), and as the last window of the session it ends the
+connection.
+
+Run with two test desktops on Linux. With the start of the second window and the end of the first
+one held back, three of four closes left one more connection on the PC before the change, and
+none of four does now. Of 40 closes 0 to 1.5 s after the button, half by the toolbar and half by
+the window's own X, none left a connection, and never were there two. A second window that had its
+answer in time goes on with the session after the X, as before.
+
+The same race was in upstream's own way to show a monitor or a camera in a new window. It goes
+through the same two places and should end the same way there (read, not run). Unchanged: a session
+with one window, a tab that is moved to a window of its own, a reconnect, the phones. Not run on
+Windows yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common/hjviewer_dual_ui.dart     | 25 ++++++++++++++++----
+ flutter/lib/models/model.dart                |  3 ++-
+ flutter/test/hjviewer_first_thread_test.dart | 23 ++++++++++++++++--
+ src/flutter.rs                               |  6 ++++-
+ 4 files changed, 48 insertions(+), 9 deletions(-)
+
+diff --git a/flutter/lib/common/hjviewer_dual_ui.dart b/flutter/lib/common/hjviewer_dual_ui.dart
+index ee8d371..7d6236d 100644
+--- a/flutter/lib/common/hjviewer_dual_ui.dart
++++ b/flutter/lib/common/hjviewer_dual_ui.dart
+@@ -171,6 +171,15 @@ Future<void> _closeTab(DesktopTabController tabs, String id) async {
+   tabs.closeBy(id);
+ }
+ 
++// For a window that joined a connection that is gone or about to go: it knows nothing of the PC
++// and would wait for a picture for ever. A moment later: before the window is shown its closing
++// is lost.
++void _closeSoon(FFI ffi, String id) =>
++    Future.delayed(const Duration(seconds: 1), () {
++      if (ffi.closed || ffi.ffiModel.pi.isSet.isTrue) return;
++      _closeTab(Get.find<DesktopTabController>(), id);
++    });
++
+ /// The toolbar button (D-1, D-2) as remote_toolbar.dart draws it; null = no button.
+ class HjvDualButtonView {
+   final String tooltip;
+@@ -584,11 +593,8 @@ void hjvDualOnStart(FFI ffi, String id, bool opens, int? display) {
+   _keepFrame = false;
+   if (display == null) return;
+   if (_count(ffi, id) < 1) {
+-    // The connection ended while this window was being made, and it would wait for a picture for
+-    // ever. Closed a moment later: before the window is shown its closing is lost.
+-    Future.delayed(const Duration(seconds: 1), () {
+-      if (!ffi.closed) Get.find<DesktopTabController>().closeBy(id);
+-    });
++    // the connection ended while this window was being made
++    _closeSoon(ffi, id);
+     return;
+   }
+   s.joined = true;
+@@ -602,6 +608,15 @@ void hjvDualOnStart(FFI ffi, String id, bool opens, int? display) {
+   Future.delayed(Duration.zero, () => hjvDualSetTitle(ffi));
+ }
+ 
++/// model.dart FFI.start, after a window that joins has asked the first one for what it knows of the
++/// PC. Without an answer the first window closed while this one was being made. This one closes
++/// too, and as the last window of the session it ends the connection: else the PC would go on
++/// sending its screen to a window that never shows it. Also in a camera session; not for a tab
++/// that was moved here ([display] is null).
++void hjvDualOnAsked(FFI ffi, String id, int? display) {
++  if (display != null && ffi.ffiModel.pi.isSet.isFalse) _closeSoon(ffi, id);
++}
++
+ /// model.dart: a window that joins a running session does not send the lock screen's wake input
+ /// when its picture is late (a right click at the PC's top left corner, into the user's work).
+ bool hjvDualNoWake(FFI? ffi) =>
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index 224ca9b..c1517fa 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -4295,7 +4295,8 @@ class FFI {
+           await sessionRefreshVideo(sessionId, ffiModel.pi);
+           await bind.sessionRequestNewDisplayInitMsgs(
+               sessionId: sessionId, display: ffiModel.pi.currentDisplay);
+-        });
++          // HJViewer: a window that joins and got no answer closes (hjviewer_dual_ui.dart)
++        }).whenComplete(() => hjvDualOnAsked(this, id, display));
+         isToNewWindowNotified.value = true;
+       }
+       () async {
+diff --git a/flutter/test/hjviewer_first_thread_test.dart b/flutter/test/hjviewer_first_thread_test.dart
+index f6538b3..bfc0fd9 100644
+--- a/flutter/test/hjviewer_first_thread_test.dart
++++ b/flutter/test/hjviewer_first_thread_test.dart
+@@ -4,8 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
+ 
+ // A session with several windows after a cut (docs/architecture.md 5-13): the first connection
+ // keeps its thread, so that reconnect() sees a connection in the making, and a session that is
+-// back stops the retries that still waited in its windows. Both read the source: neither place
+-// can run without the bridge.
++// back stops the retries that still waited in its windows. And a session whose first window
++// closes while the second one opens. All read the source: no such place can run without the
++// bridge.
+ 
+ void main() {
+   String src(String path) => File(path).readAsStringSync();
+@@ -22,6 +23,24 @@ void main() {
+     expect(body, contains('is_port_forward()'));
+   });
+ 
++  test('a window that joins a session never starts a connection of its own',
++      () {
++    // The first window closed while the second one was being made: the second started another
++    // connection in the same session, nothing closed the first one any more, and the PC went on
++    // sending its screen until the app was quit.
++    final rust = src('../src/flutter.rs');
++    final start = rust.indexOf('pub fn session_start_(');
++    expect(start >= 0, isTrue);
++    final body = rust.substring(start, rust.indexOf('\n}\n', start));
++    expect(
++        body,
++        contains('is_connected = h.event_stream.is_some() || '
++            '!h.displays.is_empty();'));
++    // that window closes when the first one gives no answer, and ends the connection with it
++    expect(src('lib/models/model.dart'),
++        contains('.whenComplete(() => hjvDualOnAsked(this, id, display));'));
++  });
++
+   test('a session that is back stops the retry that still waited', () {
+     // Each window of a session has a retry timer of its own. [다시 연결] in one window brought
+     // the session back for all of them, and the timer of another window cut it once more.
+diff --git a/src/flutter.rs b/src/flutter.rs
+index 270cd6d..50589dd 100644
+--- a/src/flutter.rs
++++ b/src/flutter.rs
+@@ -1369,7 +1369,11 @@ pub fn session_start_(
+     let mut is_found = false;
+     for s in sessions::get_sessions() {
+         if let Some(h) = s.session_handlers.write().unwrap().get_mut(session_id) {
+-            is_connected = h.event_stream.is_some();
++            // HJViewer: a window that joins a running session has its displays before it starts
++            // (insert_peer_session_id), a new connection has none. When the first window closed
++            // in between, the one that joined was alone and started a second connection, and
++            // nothing could close the first one any more.
++            is_connected = h.event_stream.is_some() || !h.displays.is_empty();
+             try_send_close_event(&h.event_stream);
+             h.event_stream = Some(event_stream);
+             is_found = true;

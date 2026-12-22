@@ -1,0 +1,360 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:58:08 +0900
+Subject: [PATCH 236/259] hjviewer: the core compares each frame with the size
+ the window expects, logs it and tells the window
+
+What the user sees in a window that draws by texture (the Windows app by default): when the
+size the window told the core is behind the frames, the picture stands still, stretched or
+empty, until the user goes to another monitor and back. And no log of the app said in which
+order the lists of monitors, the changes of size and the frames had come, so a report like
+the one these commits answer could not be explained from a log.
+
+Why: VideoRenderer::on_rgba (src/flutter.rs) drops a frame whose size is not the one the
+window set with session_set_size, and tells nobody but the log. The window sets that size
+when its list, or in a window with all monitors the rectangle around them, changes; it never
+sees the frames themselves, so nothing there could notice.
+
+What changes:
+- The core compares every decoded frame with the size each window set (size_check, the first
+  line of both on_rgba). A difference is logged and told to the window, at once and then once
+  a second while it lasts, with the event hjv_picture.
+- The window does with it what it does with a frame it drew (HjvPictureWatch, the previous
+  commit): its list follows. When the list has that size already and only the core was
+  behind, it tells the core; a window that draws by texture, by the option or because it
+  shows all monitors, has lost that frame and asks the PC for another.
+- Lines for the log, all with "hjv picture:": the lists ("login", "new") and each
+  SwitchDisplay as the PC sent them, every change of the size a window expects, and a warning
+  when the app does not give a frame back for 5 s. The first three let 8 lines through and
+  then one in 0.5 s: the order of messages shows, and a PC that sends without end does not
+  fill the log. A list shows its first 16 monitors.
+
+Left alone: the frames that come before the window has answered are still dropped. A frame
+that the decoder leaves in a GPU texture (on_texture, only with the option allow-d3d-render)
+is not compared. No new text, no new function of the bridge.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/models/model.dart |  4 ++
+ src/client/io_loop.rs         |  3 ++
+ src/flutter.rs                |  4 ++
+ src/flutter/hjv_picture.rs    | 75 ++++++++++++++++++++++++++-
+ src/hjviewer_picture.rs       | 97 ++++++++++++++++++++++++++++++++++-
+ 5 files changed, 180 insertions(+), 3 deletions(-)
+
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index 2a80408..0d71040 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -382,6 +382,10 @@ class FfiModel with ChangeNotifier {
+       } else if (name == 'switch_display') {
+         // switch display is kept for backward compatibility
+         handleSwitchDisplay(evt, sessionId, peerId);
++      } else if (name == 'hjv_picture') {
++        hjvPicture.unexpected(evt,
++            lost: parent.target?.imageModel.useTextureRender == true ||
++                _pi.forceTextureRender);
+       } else if (name == 'cursor_id') {
+         updateLastCursorId(evt);
+         handleCursorId(evt);
+diff --git a/src/client/io_loop.rs b/src/client/io_loop.rs
+index f850a0d..7b74b05 100644
+--- a/src/client/io_loop.rs
++++ b/src/client/io_loop.rs
+@@ -1594,6 +1594,7 @@ impl<T: InvokeUiSession> Remote<T> {
+                         }
+                     }
+                     Some(login_response::Union::PeerInfo(pi)) => {
++                        crate::hjviewer_picture::log_list("login", &pi.displays);
+                         let peer_version = pi.version.clone();
+                         let peer_platform = pi.platform.clone();
+                         self.set_peer_info(&pi);
+@@ -2135,6 +2136,7 @@ impl<T: InvokeUiSession> Remote<T> {
+                         }
+                     }
+                     Some(misc::Union::SwitchDisplay(s)) => {
++                        crate::hjviewer_picture::log_switch(&s);
+                         self.handler.handle_peer_switch_display(&s);
+                         if let Some(thread) = self.video_threads.get_mut(&(s.display as usize)) {
+                             thread.video_sender.send(MediaData::Reset).ok();
+@@ -2371,6 +2373,7 @@ impl<T: InvokeUiSession> Remote<T> {
+                     }
+                 }
+                 Some(message::Union::PeerInfo(pi)) => {
++                    crate::hjviewer_picture::log_list("new", &pi.displays);
+                     self.handler.set_displays(&pi.displays);
+                     self.handler.set_platform_additions(&pi.platform_additions);
+                 }
+diff --git a/src/flutter.rs b/src/flutter.rs
+index d2e5964..3903c47 100644
+--- a/src/flutter.rs
++++ b/src/flutter.rs
+@@ -852,6 +852,7 @@ impl InvokeUiSession for FlutterHandler {
+     #[inline]
+     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     fn on_rgba(&self, display: usize, rgba: &mut scrap::ImageRgb) {
++        hjv_picture::size_check(self, display, rgba);
+         let use_texture_render = self.use_texture_render.load(Ordering::Relaxed);
+         self.on_rgba_flutter_texture_render(use_texture_render, display, rgba);
+         if !use_texture_render {
+@@ -862,6 +863,7 @@ impl InvokeUiSession for FlutterHandler {
+     #[inline]
+     #[cfg(any(target_os = "android", target_os = "ios"))]
+     fn on_rgba(&self, display: usize, rgba: &mut scrap::ImageRgb) {
++        hjv_picture::size_check(self, display, rgba);
+         self.on_rgba_soft_render(display, rgba);
+     }
+ 
+@@ -1183,6 +1185,7 @@ impl FlutterHandler {
+         let mut rgba_write_lock = self.display_rgbas.write().unwrap();
+         if let Some(rgba_data) = rgba_write_lock.get_mut(&display) {
+             if rgba_data.valid {
++                hjv_picture::waits(display, rgba_data);
+                 return;
+             } else {
+                 rgba_data.valid = true;
+@@ -1753,6 +1756,7 @@ pub fn session_set_size(session_id: SessionID, display: usize, width: usize, hei
+             .unwrap()
+             .get_mut(&session_id)
+         {
++            hjv_picture::window_sets(h, display, width, height);
+             // If the session is the first connection, displays is not set yet.
+             // `displays`` is set while switching displays or adding a new session.
+             if !h.displays.contains(&display) {
+diff --git a/src/flutter/hjv_picture.rs b/src/flutter/hjv_picture.rs
+index d95756e..083608d 100644
+--- a/src/flutter/hjv_picture.rs
++++ b/src/flutter/hjv_picture.rs
+@@ -1,11 +1,54 @@
+ //! HJViewer: what src/hjviewer_picture.rs needs of the Flutter handler's private parts (1.9.5).
+-use super::{FlutterHandler, RgbaData};
++use super::{EventToUI, FlutterHandler, RgbaData, SessionHandler};
+ use crate::hjviewer_picture;
+ use hbb_common::log;
++use std::time::{Duration, Instant};
++
++/// The frame against the size that the app's window set for this display from its list
++/// (session_set_size). A difference is logged and told to the window, which puts its list or the
++/// core right (hjviewer_picture.dart). Texture rendering drops such frames; soft rendering drew
++/// them as stripes up to 1.9.4. tell_again bounds it for each window and display.
++pub(super) fn size_check(handler: &FlutterHandler, display: usize, rgba: &scrap::ImageRgb) {
++    for (id, h) in handler.session_handlers.read().unwrap().iter() {
++        // a window that left the display keeps the size it had for it
++        if !h.displays.is_empty() && !h.displays.contains(&display) {
++            continue;
++        }
++        let expects = h
++            .renderer
++            .map_display_sessions
++            .read()
++            .unwrap()
++            .get(&display)
++            .map(|i| i.size);
++        let Some(expects) = expects else { continue };
++        if expects == (0, 0) || expects == (rgba.w, rgba.h) {
++            continue;
++        }
++        if !hjviewer_picture::tell_again(id.as_u128(), display, (rgba.w, rgba.h)) {
++            continue;
++        }
++        log::info!(
++            "hjv picture: display {}: frame {}x{}, the app's window expects {}x{}",
++            display,
++            rgba.w,
++            rgba.h,
++            expects.0,
++            expects.1
++        );
++        if let Some(stream) = &h.event_stream {
++            stream.add(EventToUI::Event(format!(
++                r#"{{"name":"hjv_picture","display":"{}","width":"{}","height":"{}"}}"#,
++                display, rgba.w, rgba.h
++            )));
++        }
++    }
++}
+ 
+ /// A frame went into RgbaData.data for the app.
+ pub(super) fn took(held: &mut RgbaData, rgba: &scrap::ImageRgb) {
+     (held.hjv.w, held.hjv.h) = (rgba.w, rgba.h);
++    held.hjv.since = Some(Instant::now());
+ }
+ 
+ pub(super) fn rgba_wh(handler: &FlutterHandler, display: usize) -> u64 {
+@@ -18,3 +61,33 @@ pub(super) fn rgba_wh(handler: &FlutterHandler, display: usize) -> u64 {
+         .get(&display)
+         .map_or(0, |d| hjviewer_picture::pack_wh(d.hjv.w, d.hjv.h))
+ }
++
++/// The app still reads the frame before this one.
++pub(super) fn waits(display: usize, held: &RgbaData) {
++    if let Some(since) = held.hjv.since {
++        if since.elapsed() > Duration::from_secs(5) {
++            hbb_common::throttled_log!(
++                Duration::from_secs(10),
++                warn,
++                "hjv picture: display {}: the app holds a frame for {} ms",
++                display,
++                since.elapsed().as_millis()
++            );
++        }
++    }
++}
++
++/// The app's window sets the size it expects of a display (session_set_size): the log keeps each
++/// change of it.
++pub(super) fn window_sets(h: &SessionHandler, display: usize, width: usize, height: usize) {
++    let before = h
++        .renderer
++        .map_display_sessions
++        .read()
++        .unwrap()
++        .get(&display)
++        .map(|i| i.size);
++    if before != Some((width, height)) {
++        hjviewer_picture::log_expects(display, (width, height), before);
++    }
++}
+diff --git a/src/hjviewer_picture.rs b/src/hjviewer_picture.rs
+index 95e2ffc..f566edd 100644
+--- a/src/hjviewer_picture.rs
++++ b/src/hjviewer_picture.rs
+@@ -1,9 +1,11 @@
+ //! HJViewer: the viewer draws a frame with the frame's own size (1.9.5).
+-//! The parts that need nothing of Flutter. The hooks in src/client.rs and
++//! The parts that need nothing of Flutter. The hooks in src/client.rs, src/client/io_loop.rs and
+ //! src/flutter/hjv_picture.rs call them; the tests run without the flutter feature.
+ #![cfg_attr(not(feature = "flutter"), allow(dead_code))]
++use base::message_proto::{DisplayInfo, SwitchDisplay};
+ use hbb_common::log;
+ use std::{
++    collections::HashMap,
+     sync::{Mutex, RwLock},
+     time::{Duration, Instant},
+ };
+@@ -16,11 +18,13 @@ pub fn pack_wh(w: usize, h: usize) -> u64 {
+     (w as u64) << 32 | h as u64
+ }
+ 
+-/// What the app holds of one display: the size of the frame in RgbaData.data.
++/// What the app holds of one display: the size of the frame in RgbaData.data, and since when the
++/// app has it.
+ #[derive(Default, Clone)]
+ pub struct Held {
+     pub w: usize,
+     pub h: usize,
++    pub since: Option<Instant>,
+ }
+ 
+ /// A decoder that has decoded nothing yet (new, or begun anew by a SwitchDisplay) can only begin
+@@ -47,6 +51,41 @@ pub fn waits_for_key(
+     true
+ }
+ 
++/// Whether a window is told (again) that its frames have another size than it expects: at once
++/// the first time, a new size after 100 ms, the same size once a second.
++#[derive(Default)]
++pub struct Told(HashMap<(u128, usize), ((usize, usize), Instant)>);
++
++impl Told {
++    pub fn again(
++        &mut self,
++        window: u128,
++        display: usize,
++        size: (usize, usize),
++        now: Instant,
++    ) -> bool {
++        if self.0.len() > 256 {
++            self.0.clear();
++        }
++        if let Some((s, t)) = self.0.get(&(window, display)) {
++            let wait = if *s == size { 1000 } else { 100 };
++            if now.duration_since(*t) < Duration::from_millis(wait) {
++                return false;
++            }
++        }
++        self.0.insert((window, display), (size, now));
++        true
++    }
++}
++
++pub fn tell_again(window: u128, display: usize, size: (usize, usize)) -> bool {
++    static TOLD: Mutex<Option<Told>> = Mutex::new(None);
++    TOLD.lock()
++        .unwrap()
++        .get_or_insert_with(Told::default)
++        .again(window, display, size, Instant::now())
++}
++
+ /// A log site that a peer can fire lets a few lines through and then one in `every`. An order of
+ /// messages shows in lines that follow each other at once, which throttled_log! would count as
+ /// one; a peer that sends without end gets one line in `every`. A line that follows suppressed
+@@ -102,6 +141,47 @@ impl Few {
+     }
+ }
+ 
++/// The list of monitors as the PC told it: "login" or "new". The PC decides how long it is.
++pub fn log_list(what: &str, displays: &[DisplayInfo]) {
++    static LISTS: Few = Few::new(LOG_BURST, LOG_EVERY);
++    let all: Vec<String> = displays
++        .iter()
++        .take(16)
++        .map(|d| format!("{}x{}{:+}{:+}", d.width, d.height, d.x, d.y))
++        .collect();
++    LISTS.info(format_args!(
++        "hjv picture: {} list [{}]",
++        what,
++        all.join(", ")
++    ));
++}
++
++/// The size an app window expects of a display's frames changed (session_set_size): its list took
++/// the PC's word, or followed a frame.
++pub fn log_expects(display: usize, now: (usize, usize), before: Option<(usize, usize)>) {
++    static EXPECTS: Few = Few::new(LOG_BURST, LOG_EVERY);
++    let before = before.map_or("nothing".to_owned(), |b| format!("{}x{}", b.0, b.1));
++    EXPECTS.info(format_args!(
++        "hjv picture: display {}: the app's window expects {}x{} now, {} before",
++        display, now.0, now.1, before
++    ));
++}
++
++/// A SwitchDisplay from the PC.
++pub fn log_switch(s: &SwitchDisplay) {
++    static SWITCHES: Few = Few::new(LOG_BURST, LOG_EVERY);
++    SWITCHES.info(format_args!(
++        "hjv picture: PC says display {} is {}x{}{:+}{:+}, own {}x{}",
++        s.display,
++        s.width,
++        s.height,
++        s.x,
++        s.y,
++        s.original_resolution.width,
++        s.original_resolution.height
++    ));
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -125,6 +205,19 @@ mod tests {
+         assert_eq!(asked, 1);
+     }
+ 
++    #[test]
++    fn hjv_picture_window_is_told_once_a_second() {
++        let mut told = Told::default();
++        let t = Instant::now();
++        let ms = Duration::from_millis;
++        assert!(told.again(1, 0, (2560, 1440), t));
++        assert!(!told.again(1, 0, (2560, 1440), t + ms(500)));
++        assert!(told.again(1, 0, (1920, 1080), t + ms(600)));
++        assert!(!told.again(1, 0, (2560, 1440), t + ms(650)));
++        assert!(told.again(2, 0, (1920, 1080), t + ms(600)));
++        assert!(told.again(1, 0, (1920, 1080), t + ms(1700)));
++    }
++
+     #[test]
+     fn hjv_picture_log_keeps_a_burst_and_bounds_a_flood() {
+         let few = Few::new(3, Duration::from_millis(500));

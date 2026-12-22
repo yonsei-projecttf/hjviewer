@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 17:56:18 +0900
+Subject: [PATCH 215/259] hjviewer: review fixes for the name of the key bar's
+ "..." and the test that reads the bar
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+With VoiceOver or TalkBack the phone's key bar offered Fn, Win, 한/영, 한자, Home, End,
+Del, Backspace, Enter and Ctrl+C, V, S only behind a button read as " ... ", which says
+neither what it does nor whether it is open. Until 1.9.4 those keys were there from the
+start.
+
+What changes for the person: "..." is named 키 더 보기 / More keys while the other keys are
+hidden and 키 접기 / Fewer keys while they show (hjvLabels, as the Text's semanticsLabel in
+_KeyHelpToolsState.wrap, flutter/lib/mobile/pages/remote_page.dart). It looks as before,
+and the other keys keep their names.
+
+The test that reads the bar from the page's source (test/hjviewer_phone_test.dart)
+compared whole expressions, so it failed on edits that change nothing: const before a
+SizedBox, another way to write Fn's toggle, new words in an upstream comment. It passed
+with a bar that starts open, that has lost Ctrl to the arrows, or that shows Win twice or
+never. Now it cuts at code, compares without spaces and const, and checks that "..."
+starts closed, that the upper rows are always there, that Fn is there once and only under
+"...", when Win stands on its own, and the name of "...". Six edits of the page that
+change nothing pass it, eleven that break the bar fail it.
+
+Left alone: the pin, the arrows and the shortcuts toggle, which had no name before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ flutter/lib/common/hjviewer_labels.dart   |  2 +
+ flutter/lib/mobile/pages/remote_page.dart |  7 +++-
+ flutter/test/hjviewer_phone_test.dart     | 45 ++++++++++++++++++-----
+ 3 files changed, 42 insertions(+), 12 deletions(-)
+
+diff --git a/flutter/lib/common/hjviewer_labels.dart b/flutter/lib/common/hjviewer_labels.dart
+index 879d193..966904d 100644
+--- a/flutter/lib/common/hjviewer_labels.dart
++++ b/flutter/lib/common/hjviewer_labels.dart
+@@ -26,6 +26,8 @@ class HjvLabels {
+ 
+   // the phone's key bar
+   String get backspace => _t('지우기', 'Backspace');
++  String get moreKeys => _t('키 더 보기', 'More keys');
++  String get fewerKeys => _t('키 접기', 'Fewer keys');
+ 
+   // dialogs, pages and tabs
+   String get close => _t('닫기', 'Close');
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index f8f1616..f73c138 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -1293,7 +1293,9 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
+             // HJViewer: an icon key's name on the button itself (no tooltip,
+             // which would take the long press)
+             ? hjvNamedKeyIcon(icon, label: label, size: 14, color: fg)
+-            : Text(translate(text), style: TextStyle(color: fg, fontSize: 11)),
++            : Text(translate(text),
++                semanticsLabel: label,
++                style: TextStyle(color: fg, fontSize: 11)),
+         onPressed: onPressed);
+   }
+ 
+@@ -1406,7 +1408,8 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
+                   }
+                 },
+               ),
+-          active: _more),
++          active: _more,
++          label: _more ? hjvLabels.fewerKeys : hjvLabels.moreKeys),
+       if (!gFFI.ffiModel.isPeerAndroid)
+         wrap('', () => setState(() => _shortcuts = !_shortcuts),
+             active: _shortcuts, icon: Icons.keyboard_command_key),
+diff --git a/flutter/test/hjviewer_phone_test.dart b/flutter/test/hjviewer_phone_test.dart
+index 677654c..72f13de 100644
+--- a/flutter/test/hjviewer_phone_test.dart
++++ b/flutter/test/hjviewer_phone_test.dart
+@@ -172,13 +172,25 @@ void main() {
+   test(
+       'the key bar keeps Esc, Tab, PgUp, PgDn and the arrows up, and Win, 한/영, '
+       '한자 and Fn under "..." (1.9.5)', () {
+-    final page = File('lib/mobile/pages/remote_page.dart').readAsStringSync();
+-    final up = page.substring(page.indexOf('final modifiers = <Widget>['),
+-        page.indexOf('final keys = <Widget>['));
+-    final toggles = page.substring(page.indexOf('final keys = <Widget>['),
+-        page.indexOf('final shortcuts = <Widget>['));
+-    final under = page.substring(page.indexOf('final more = <Widget>['),
+-        page.indexOf('// 500 ms is long enough'));
++    final file = File('lib/mobile/pages/remote_page.dart').readAsStringSync();
++    final page = file.substring(file.indexOf('class _KeyHelpToolsState '),
++        file.indexOf('class ImagePaint '));
++    String part(String from, String to) {
++      final at = page.indexOf(from);
++      return page.substring(at, page.indexOf(to, at));
++    }
++
++    final up = part('final modifiers = <Widget>[', 'final keys = <Widget>[');
++    final toggles =
++        part('final keys = <Widget>[', 'final shortcuts = <Widget>[');
++    final under = part('final more = <Widget>[', 'return Container(');
++    // the bar as it is put together, without spaces and const
++    final bar = page
++        .substring(page.indexOf('return Container('))
++        .replaceAll(RegExp(r'\bconst\b|\s'), '');
++    // "..." starts closed; Ctrl to the arrows and the toggles are always there
++    expect(page, contains('var _more = false;'));
++    expect(bar, contains('modifiers+keys+'));
+     // beside Ctrl, Alt and Shift, the arrows in the order they had
+     const raised = [
+       'VK_ESCAPE', 'VK_TAB', 'VK_PRIOR', 'VK_NEXT', //
+@@ -198,10 +210,23 @@ void main() {
+       expect(under, contains(k));
+     }
+     expect(toggles, isNot(contains("' Fn '")));
+-    expect(
+-        page, contains('[SizedBox(width: 9999), fnKey] + (_fn ? fn : more)'));
++    final aroundFn = bar.split('fnKey');
++    expect(aroundFn, hasLength(2), reason: 'Fn is there once');
++    expect(aroundFn.first, contains('(_more'));
++    expect(aroundFn.last, contains('_fn?fn:more'));
+     // Fn no longer closes "...", which holds it
+-    expect(page, contains("() => setState(() => _fn = !_fn), active: _fn)"));
++    expect(part('final fnKey = ', '\n    final '), isNot(contains('_more')));
++    // Win that is on stays in sight, but not twice
++    final win = RegExp(r'\(([^?]*)\?\[command\]').firstMatch(bar)?[1];
++    for (final s in ['!isMac', 'inputModel.command', '!_more', '_fn']) {
++      expect(win, contains(s));
++    }
++    // a screen reader hears what "..." does
++    expect(page, contains('semanticsLabel: label'));
++    expect(
++        toggles,
++        contains(RegExp(r'_more\s*\?\s*hjvLabels\.fewerKeys\s*:\s*'
++            r'hjvLabels\.moreKeys')));
+   });
+ 
+   test(

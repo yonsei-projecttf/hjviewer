@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Tue, 22 Dec 2026 18:39:03 +0900
+Subject: [PATCH 199/259] hjviewer: a session that ends on a failed send locks
+ the PC like every other end
+
+Four ends of a session that come from a failed send to the controller said "do not lock".
+When the controller's network went away while the PC's picture moved, the PC hung in a send
+and that end came first: the PC stayed unlocked although the session's setting asked for the
+lock. With a still picture the 30 s silence ended the session, and that end locks. The four
+now lock as a closed or silent peer does; decide() still asks for the keyboard permission and
+for no newer connection of the same session. What still does not lock: a stopped service,
+switched sides, another session's privacy mode, an error of the connection window and the
+end of a port forward. The comment above decide() says so.
+
+Backported from rustdesk/rustdesk b93b33602952d68058efee7ba1ee8b15563a4e14 (fix(server): lock after session end also when a send to the peer fails (#17709)), by rustdesk.
+Upstream's diff unchanged; the comment in hjv_end_lock.rs is ours.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/server/connection.rs              | 8 ++++----
+ src/server/connection/hjv_end_lock.rs | 4 +++-
+ 2 files changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index c702414..4174cc7 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -1082,7 +1082,7 @@ impl Connection {
+                                 }
+                             }
+                             Err(err) =>  {
+-                                conn.on_close(&err.to_string(), false).await;
++                                conn.on_close(&err.to_string(), true).await;
+                                 break;
+                             }
+                         }
+@@ -1104,7 +1104,7 @@ impl Connection {
+                         }
+                     }
+                     if let Err(err) = conn.stream.send(&value as &Message).await {
+-                        conn.on_close(&err.to_string(), false).await;
++                        conn.on_close(&err.to_string(), true).await;
+                         break;
+                     }
+                 },
+@@ -1154,7 +1154,7 @@ impl Connection {
+                             #[cfg(not(target_os = "ios"))]
+                             if let Some(msg_out) = crate::clipboard::get_msg_if_not_support_multi_clip(&conn.lr.version, &conn.lr.my_platform, _multi_clipboards) {
+                                 if let Err(err) = conn.stream.send(&msg_out).await {
+-                                    conn.on_close(&err.to_string(), false).await;
++                                    conn.on_close(&err.to_string(), true).await;
+                                     break;
+                                 }
+                                 continue;
+@@ -1165,7 +1165,7 @@ impl Connection {
+ 
+                     let msg: &Message = &msg;
+                     if let Err(err) = conn.stream.send(msg).await {
+-                        conn.on_close(&err.to_string(), false).await;
++                        conn.on_close(&err.to_string(), true).await;
+                         break;
+                     }
+                 },
+diff --git a/src/server/connection/hjv_end_lock.rs b/src/server/connection/hjv_end_lock.rs
+index e73158c..a2fbfcc 100644
+--- a/src/server/connection/hjv_end_lock.rs
++++ b/src/server/connection/hjv_end_lock.rs
+@@ -95,7 +95,9 @@ pub(super) struct Facts {
+ }
+ 
+ /// Whether to lock, and the word the log gives for it. The upstream conditions stay: only an end
+-/// with `lock` (not an error), only with keyboard permission, not when a newer connection of the
++/// with `lock` (since upstream #17709 a failed send to the controller is one; a stopped service,
++/// switched sides, another session's privacy mode, the connection window's error and a port
++/// forward's end are not), only with keyboard permission, not when a newer connection of the
+ /// same session took over.
+ pub(super) fn decide(f: &Facts) -> Option<&'static str> {
+     if !f.lock || !f.keyboard || f.reconnected {

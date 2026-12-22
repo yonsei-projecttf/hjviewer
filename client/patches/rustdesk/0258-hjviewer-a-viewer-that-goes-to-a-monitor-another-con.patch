@@ -1,0 +1,145 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ysfaculty <haejin.cho@yonsei.ac.kr>
+Date: Wed, 23 Dec 2026 04:59:06 +0900
+Subject: [PATCH 258/259] hjviewer: a viewer that goes to a monitor another
+ connection holds gets a new picture at once
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+What the user could see: a phone showed the PC's second monitor, the PC's screen stood still, the
+network went away for ten seconds and the app connected again. The monitor button said 2, but the
+page kept the picture of monitor 1, at monitor 2's scale and cut off at the right, until the
+app's one refresh 6 s after the first picture. When the button was tapped to 1 and back to 2
+meanwhile, it stayed, as the app does not send that refresh after a pick. Taps went to monitor 2.
+The same comes when somebody else is watching the monitor that a phone goes to.
+
+Why: the PC keeps the connection from before the lost link for some seconds beside the new one,
+and with it the capture of monitor 2. A capture that runs already looks at a new viewer when it
+has a frame to encode (handle_one_frame in src/server/video_service.rs), so a screen that stands
+still sends it nothing. The desktop app asks for a refresh with each switch of monitors, the
+phone app does not (session_switch_display in src/flutter.rs).
+
+What changes: switch_display_to (src/server/connection.rs) subscribes the viewer through
+switch_to in src/server/hjv_picture.rs. When the monitor is captured already and this viewer does
+not have it yet, the refresh that the desktop app would ask for follows the subscription, and the
+capture starts anew with a key frame. In that order: a capture that started between the two would
+send its key frame without the new viewer.
+
+What it costs: everybody on that monitor gets that one key frame, for each such switch. The next
+change of the screen would have brought them the same. It cannot go round: only a switch that a
+viewer asks for, to a monitor other than its own, sets the option, and the capture clears it as
+it starts. The locks are those of a subscription, one service at a time.
+
+Tried in the local lab with the PC and the apps of this tree. Six links cut with the phone on
+monitor 2, two of them with 40 ms on the way and two with 40 ms and 5 Mbit/s: monitor 2 was right
+at the first look, 2 s after the login, and after the button to 1 and back; before, 3 of 8 were
+wrong. With a desktop app that stayed on monitor 2, eight switches of the phone to it, the PC's
+screen still and moving: the phone had the picture 0.2 to 0.4 s after the tap, and the other app
+got one key frame each time; with a PC without this change the phone kept monitor 1's picture, 4
+of 4 on the still screen. The test fails without the refresh. Not tried on Windows.
+
+It takes a PC of 1.9.5, and 1.9.4's phone app gets it too. With an older PC the page is right after
+a refresh, the app's own or 새로 고침.
+
+Left alone: a monitor that nobody sees, whose capture starts with the viewer, and a viewer that
+has the monitor already (two windows on one connection), which asks for itself.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YXTb1wj9Fk79dkgfNh4ZsX
+---
+ src/server/connection.rs  |  8 ++++++-
+ src/server/hjv_picture.rs | 49 +++++++++++++++++++++++++++++++++++++--
+ 2 files changed, 54 insertions(+), 3 deletions(-)
+
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index d186108..ef3398a 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -4740,7 +4740,13 @@ impl Connection {
+         if !crate::common::is_support_multi_ui_session(&self.lr.version) {
+             lock.subscribe(&old_service_name, self.inner.clone(), false);
+         }
+-        lock.subscribe(&new_service_name, self.inner.clone(), true);
++        // HJViewer: with a new picture where another connection holds the monitor already
++        super::hjv_picture::switch_to(
++            &mut lock,
++            self.video_source(),
++            display_idx,
++            self.inner.clone(),
++        );
+         self.display_idx = display_idx;
+         true
+     }
+diff --git a/src/server/hjv_picture.rs b/src/server/hjv_picture.rs
+index 843773b..ebc78ca 100644
+--- a/src/server/hjv_picture.rs
++++ b/src/server/hjv_picture.rs
+@@ -4,8 +4,9 @@
+ //! the log says what the viewers were told.
+ use super::{
+     display_service,
+-    service::{GenericService, Service},
+-    video_service,
++    service::{GenericService, Service, SERVICE_OPTION_VALUE_TRUE},
++    video_service::{self, VideoSource},
++    ConnInner, Server, Subscriber,
+ };
+ use crate::hjviewer_picture::{Few, LOG_BURST, LOG_EVERY};
+ use base::message_proto::{message, video_frame, DisplayInfo, Message, VideoFrame};
+@@ -113,6 +114,30 @@ pub fn run_started(
+     })
+ }
+ 
++/// A viewer goes to a monitor. One that is captured already, for another viewer or for this app's
++/// own connection from before a lost link, sends a new viewer nothing until its screen changes,
++/// and a phone asks for no new picture when it switches (flutter.rs, session_switch_display): its
++/// capture starts anew, and everybody who sees it gets that one key frame.
++///
++/// The refresh comes after the subscription, or a capture that starts in between would send its
++/// key frame without this viewer. A monitor that nobody sees starts by itself, and a viewer that
++/// has the monitor already (two windows, one connection) asks for itself.
++pub fn switch_to(server: &mut Server, source: VideoSource, idx: usize, viewer: ConnInner) {
++    let name = video_service::get_service_name(source, idx);
++    let captured = server
++        .services
++        .get(&name)
++        .map_or(false, |s| s.ok() && !s.is_subed(viewer.id()));
++    server.subscribe(&name, viewer, true);
++    if captured {
++        server.set_video_service_opt(
++            Some((source, idx)),
++            video_service::OPTION_REFRESH,
++            SERVICE_OPTION_VALUE_TRUE,
++        );
++    }
++}
++
+ fn frame(vf: &VideoFrame) -> Option<(&'static str, bool, usize)> {
+     let (codec, frames) = match &vf.union {
+         Some(video_frame::Union::Vp8s(f)) => ("VP8", f),
+@@ -169,4 +194,24 @@ mod tests {
+         // a resolution was set while the capturer was made: its own size is the old one
+         assert!(news(big, small, || entry(small)).is_none());
+     }
++
++    #[test]
++    fn hjv_picture_switch_to_a_captured_monitor_brings_a_new_picture() {
++        let server = crate::server::new_for_test();
++        let mut server = server.write().unwrap();
++        let name = video_service::get_service_name(VideoSource::Monitor, 1);
++        let second = GenericService::new(name, true);
++        server.add_service(Box::new(second.clone()));
++        let mut new_picture_for = |id| {
++            let viewer = ConnInner::new(id, None, None);
++            switch_to(&mut server, VideoSource::Monitor, 1, viewer);
++            assert!(second.is_subed(id));
++            second.is_option_true(video_service::OPTION_REFRESH)
++        };
++        // nobody saw it: its capture starts with this viewer
++        assert!(!new_picture_for(1));
++        assert!(!new_picture_for(1));
++        // the first viewer's screen stands still, so that nothing else would bring a picture
++        assert!(new_picture_for(2));
++    }
+ }
