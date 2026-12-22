@@ -196,7 +196,7 @@ class Osv:
     def _call(self, path, body=None):
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.base + path, data=data, method="GET" if body is None else "POST",
-                                     headers={"Content-Type": "application/json", "User-Agent": "hjviewer-advisories"})
+                                     headers={"Content-Type": "application/json", "User-Agent": "lockfile-advisory-check"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 return json.load(r)
