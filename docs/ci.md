@@ -287,6 +287,7 @@ Windows exe 하나로 피제어 PC와 제어 측을 모두 씁니다. 실행하�
   - macOS·Linux·웹·Sciter 빌드
   - Windows arm64, Android armv7/x86_64/universal APK
   - MSI, SBOM, GitHub Release 업로드
+- **Windows 러너의 unzip**: Windows 잡의 `subosito/flutter-action`은 Flutter SDK를 `unzip`으로 풉니다. 이 프로그램은 러너의 Git for Windows에 들어 있었는데 2.56.1.2에서 빠졌고(2026-12-07 이미지부터, actions/runner-images#15504), 1.9.5의 첫 배포용 빌드(실행 51163439664)가 이 때문에 멈췄습니다. 그래서 그 앞의 "Stand-in for unzip" 단계가 unzip이 없는 이미지에서만 Windows에 들어 있는 `tar.exe`로 그 호출 하나를 대신합니다(upstream은 Chocolatey의 unzip을 설치합니다, #17560). 이미지에 unzip이 돌아오면 이 단계는 아무것도 하지 않습니다.
 - **Windows 보조 DLL**: `WindowInjection.dll`(RustDeskTempTopMostWindow)은 별도 잡 대신 Windows 잡 안에서 빌드합니다.
 - **Bridge codegen의 패키지 해석**: 이 잡은 upstream처럼 Flutter 3.22.3(Dart 3.4)으로 돌고, 코드 생성에 쓸 패키지만 받습니다. upstream이 `extended_text`를 14.0.0에서 13.0.0으로 낮춰 받듯, 1.9.0부터 앱 잠금의 `local_auth_android`도 이 잡에서만 1.0.47에서 1.0.43으로 낮춰 받습니다. 1.0.44부터 Dart 3.5가 필요하기 때문입니다. 플랫폼 잡은 Flutter 3.24.5와 `pubspec.yaml`의 버전 그대로 빌드합니다. 1.9.0의 첫 배포용 빌드(실행 39363651119)는 이 줄이 없어 이 잡에서 멈췄습니다.
 - **Dart 테스트**: upstream CI에는 없는 잡입니다. 앱 패치가 고친 제스처와 키보드 동작을 Dart 테스트로 확인합니다. 순수 Dart 테스트는 개발 PC의 `scripts/ci.sh client`에서도 돕니다.

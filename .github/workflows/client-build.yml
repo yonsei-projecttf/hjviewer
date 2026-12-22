@@ -677,6 +677,26 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      # Not upstream, which installs unzip from Chocolatey (#17560). Git for Windows 2.56.1.2, on the
+      # runner images since December 2026, has no unzip, which the Flutter action below calls to unpack
+      # the SDK (actions/runner-images#15504). Windows' own tar.exe reads .zip files too: it stands in,
+      # for that one call, on an image without unzip.
+      - name: Stand-in for unzip
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          if command -v unzip; then exit 0; fi
+          dir="$RUNNER_TEMP/unzip-bin"
+          mkdir -p "$dir"
+          cat > "$dir/unzip" <<'EOF'
+          #!/usr/bin/env bash
+          # unzip -q -o <archive> -d <folder>, the one way the Flutter action calls it
+          [ "$#" = 5 ] && [ "$1 $2 $4" = "-q -o -d" ] || { echo "unzip stand-in: unknown call: $*" >&2; exit 2; }
+          mkdir -p "$5" && exec "$(cygpath --sysdir)/tar.exe" -xf "$3" -C "$5"
+          EOF
+          chmod +x "$dir/unzip"
+          cygpath -w "$dir" >> "$GITHUB_PATH"
+
       # L164-174. A composite action; its one JavaScript step, actions/cache@v3 (node16), runs only
       # with `cache: true`, which this step leaves off
       - name: Install flutter
